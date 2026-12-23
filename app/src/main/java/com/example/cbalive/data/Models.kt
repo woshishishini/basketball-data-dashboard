@@ -1,0 +1,243 @@
+package com.example.cbalive.data
+
+/** 赛场日志条目 —— 整个 App 的核心数据单元 */
+data class LogEntry(
+    val id: String,              // 去重键：节-分-秒-文本前20字
+    val quarter: Int,
+    val clock: String,           // "09:42"
+    val category: LogCategory,
+    val text: String,            // 官网原始中文播报
+    val homeScore: Int,
+    val awayScore: Int,
+    val points: Int? = null,     // 得分事件的 1/2/3
+    val substitutionIn: String? = null,
+    val substitutionOut: String? = null,
+    val players: List<String> = emptyList(),
+    val side: Int = 1,           // 1=主队 2=客队
+    val warning: String? = null, // 需人工核对的标记
+)
+
+enum class LogCategory {
+    SCORE, SUBSTITUTION, FOUL, TIMEOUT, TIPOFF, OTHER
+}
+
+/** 场上球员（五人卡用） */
+data class CourtPlayer(
+    val name: String,
+    val number: String = "",
+    val playerId: Long? = null,
+    val points: Int = 0,
+    val fouls: Int = 0,
+    val uncertain: Boolean = false, // 推导存疑，需人工核对
+)
+
+/** 球员单场技术统计（统计页用） */
+data class PlayerStat(
+    val side: Int,               // 1=主 2=客
+    val name: String,
+    val number: String = "",
+    val playerId: Long? = null,
+    val points: Int = 0,
+    val rebounds: Int = 0,
+    val assists: Int = 0,
+    val steals: Int = 0,
+    val blocks: Int = 0,
+    val turnovers: Int = 0,
+    val fgMade: Int = 0,
+    val fgAttempt: Int = 0,
+    val tpMade: Int = 0,
+    val tpAttempt: Int = 0,
+    val ftMade: Int = 0,
+    val ftAttempt: Int = 0,
+    val plusMinus: Int = 0,
+    val minutes: String = "",
+)
+
+/** 球队单场对比数据（统计页用） */
+data class TeamCompare(
+    val label: String,           // 指标名，如"投篮命中率"
+    val home: String,
+    val away: String,
+)
+
+/** 赛前背景卡（贝泰资源库 prematch XML） */
+data class BackgroundCard(
+    val venue: String = "",
+    val roundCn: String = "",
+    val phase: String = "",
+    val matchDate: String = "",
+    val homeCoach: String = "",
+    val awayCoach: String = "",
+    val homeCoachEn: String = "",
+    val awayCoachEn: String = "",
+    val h2h: String = "",        // 历史交锋摘要
+    val homeRank: String = "",
+    val awayRank: String = "",
+    val homeRecord: String = "", // 总/主/客战绩
+    val awayRecord: String = "",
+    val homeRecent: List<String> = emptyList(), // 近 5 场（含比分胜负）
+    val awayRecent: List<String> = emptyList(),
+    val homeNext: List<String> = emptyList(),   // 未来 5 场赛程
+    val awayNext: List<String> = emptyList(),
+)
+
+/** 球队教练信息（官网 /api/teams/{teamId}） */
+data class CoachInfo(
+    val name: String = "",
+    val enName: String = "",
+    val assistants: String = "",
+    val coachId: Long = 0L,
+    val picUrl: String = "",     // 官网与贝泰均无教练照片，留空
+)
+
+/** 比赛状态：比分条 + 场上五人 + 日志流 + 统计 */
+data class MatchState(
+    val scheduleId: Long = 0,
+    val homeTeam: String = "",
+    val awayTeam: String = "",
+    val homeScore: Int = 0,
+    val awayScore: Int = 0,
+    val homeColor: String = "",      // 球衣色 #RRGGBB，来自 baseInfo.hostColor；空则回退主红客蓝
+    val awayColor: String = "",      // 球衣色 #RRGGBB，来自 baseInfo.guestColor
+    val quarter: Int = 1,
+    val clock: String = "10:00",
+    val status: Int = 0,         // 0=未开始 2=进行中 4=结束
+    val venue: String = "",
+    val roundCn: String = "",
+    val logs: List<LogEntry> = emptyList(),
+    /** 贝泰模式：由 OnCourt 连续快照差分得到的换上换下（按产生顺序，最新在末尾） */
+    val courtSubstitutions: List<LogEntry> = emptyList(),
+    val onCourtHome: List<CourtPlayer> = emptyList(),
+    val onCourtAway: List<CourtPlayer> = emptyList(),
+    val playerStats: List<PlayerStat> = emptyList(),
+    val teamCompare: List<TeamCompare> = emptyList(),
+    val background: BackgroundCard = BackgroundCard(),
+    val warnings: List<String> = emptyList(),
+    val updatedAt: Long = 0L,
+)
+
+/** 按轮次的比赛索引（来自贝泰资源库） */
+data class RoundGame(
+    val scheduleId: Long,
+    val home: String,
+    val away: String,
+    val time: String,
+    val venue: String = "",
+    val coaches: List<String> = emptyList(),
+)
+
+/** 赛程条目（官网 schedules/day） */
+data class ScheduleGame(
+    val scheduleId: Long,
+    val home: String,
+    val away: String,
+    val time: String,
+    val round: Int,
+    val status: Int,
+    val homeScore: Int = 0,
+    val awayScore: Int = 0,
+    val quarter: Int = 1,
+    val minutes: Int = 0,
+    val seconds: Int = 0,
+)
+
+/** 赛前前瞻内容块：段落 or 三列对比表 */
+sealed class PreviewBlock {
+    data class Paragraph(val text: String) : PreviewBlock()
+    /** 三列表：主队值 | 指标 | 客队值 */
+    data class CompareTable(
+        val title: String,
+        val homeName: String,
+        val awayName: String,
+        val rows: List<Row>,
+    ) : PreviewBlock() {
+        data class Row(val homeValue: String, val label: String, val awayValue: String)
+    }
+}
+
+/** 赛前前瞻文章（官网 portal-server 新闻，明文） */
+data class MatchPreview(
+    val id: String,
+    val title: String,
+    val publishDate: String,
+    val origin: String,
+    val url: String,
+    val text: String,                    // 纯文本，供卡片摘要用
+    val blocks: List<PreviewBlock> = emptyList(),  // 结构化正文，供全文弹窗排版
+)
+
+/** 球队条目（官网 teams/teamList） */
+data class TeamInfo(
+    val teamId: Long,
+    val name: String,
+    val logo: String = "",
+)
+
+/** 球队赛季排名（官网 /api/teams/seasons/{season}/standings） */
+data class TeamStanding(
+    val rank: Int = 0,
+    val teamId: Long = 0,
+    val name: String = "",
+    val logo: String = "",
+    val games: Int = 0,
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val winRate: String = "",
+    val points: Int = 0,          // 积分：胜 2 分 / 负 1 分
+    val avgPoints: String = "",
+    val avgLossPoints: String = "",
+    val winLossRate: String = "",
+    val hostRecord: String = "",
+    val guestRecord: String = "",
+    val last10: String = "",
+    val streak: Int = 0,          // 连续场数
+    val streakType: Int = 0,      // 1=连胜 2=连负
+)
+
+/** 赛季选项（官网 com-code-tables/getPlayerSeason） */
+data class SeasonOption(
+    val key: String,
+    val value: String,
+    val isDefault: Int = 0,
+)
+
+/** 球队球员花名册（官网 teams/{id}/seasons/{season}/players） */
+data class RosterPlayer(
+    val playerId: Long,
+    val name: String,
+    val number: String = "",
+    val position: String = "",
+    val height: Int = 0,
+    val weight: Int = 0,
+    val age: Int = 0,
+    val birthday: String = "",
+    val nationality: String = "",
+    val isCaptain: Boolean = false,
+    val isInjury: Boolean = false,
+    val isForeign: Boolean = false,
+    val picUrl: String = "",
+)
+
+/** 球员生涯赛季数据（官网 player-base-list，countRanger=0 总计） */
+data class PlayerSeasonStat(
+    val season: Int = 0,
+    val team: String = "",
+    val games: Int = 0,
+    val starts: Int = 0,
+    val points: Double = 0.0,
+    val rebounds: Double = 0.0,
+    val assists: Double = 0.0,
+    val steals: Double = 0.0,
+    val blocks: Double = 0.0,
+    val fgPct: String = "",
+    val tpPct: String = "",
+    val ftPct: String = "",
+    val minutes: Double = 0.0,
+)
+
+/** 页面导航：0=今日比赛 1=历史查询 2=球队查询 3=比赛详情 4=球员资料卡 */
+const val SCREEN_TODAY = 0
+const val SCREEN_HISTORY = 1
+const val SCREEN_TEAMS = 2
+const val SCREEN_MATCH = 3
+const val SCREEN_PLAYER = 4

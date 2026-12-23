@@ -1,0 +1,26 @@
+# Gradle / Kotlin 构建产物
+.gradle/
+.kotlin/
+.kspjava/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+
+# 临时验证与调试产物
+.difftest/
+verify_*.png
+tmp_*.png
+
+# 设计/验证记录（含设备序列号与内网地址，不随公开仓库外发）
+DESIGN.md
+
+# 根目录调试截图
+*.png
+!app/src/main/res/**/*.png
+!app/src/main/ic_launcher-playstore.png
+
+# 系统文件
+.DS_Store
+Thumbs.db

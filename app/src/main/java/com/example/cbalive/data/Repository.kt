@@ -1,0 +1,596 @@
+package com.example.cbalive.data
+
+import com.example.cbalive.domain.BeitaiMatch
+import com.example.cbalive.domain.BeitaiParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * 双库数据仓储：
+ *  - CBA 官网（AES 加密响应）：实时事件流 / 赛程 / 技术统计
+ *  - 贝泰资源库（明文 XML/HTML）：轮次赛程 / 场馆教练 / 权威花名册
+ * 交叉主键 scheduleId，两库一致（实测 PlayerID 也一致）。
+ */
+class Repository {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    companion object {
+        private const val CBA_ORIGIN = "https://data-server.cbaleague.com"
+        private const val CBA_REFERER = "https://www.cbaleague.com/data/"
+        private const val MIS_ORIGIN = "https://sportsdata.misports.cn"
+        // 新闻在 portal-server，明文 JSON，绝不能走 AES 解密
+        private const val PORTAL_ORIGIN = "https://portal-server.cbaleague.com"
+        private const val JSON = "application/json;charset=UTF-8"
+    }
+
+    private fun get(url: String, referer: String, decrypt: Boolean = true): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .header("Referer", referer)
+            .header("isEncrypt", "encrypt")
+            .header("Cache-Control", "no-cache")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code} $url")
+            val body = resp.body?.string() ?: ""
+            if (decrypt) Crypto.decrypt(body) else body
+        }
+    }
+
+    /** 官网接口 2026-12 起全部改为 GET + query 参数，旧的 POST 会返回 500。 */
+    private fun getParams(path: String, params: Map<String, Any>): String {
+        val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
+        val query = params.entries.joinToString("&") { (k, v) -> "${enc(k)}=${enc(v.toString())}" }
+        val sep = if (path.contains("?")) "&" else "?"
+        return get("$CBA_ORIGIN$path$sep$query", CBA_REFERER)
+    }
+
+    /** CBA 官网：按日期拿赛程 */
+    suspend fun schedules(day: String): List<ScheduleGame> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(get("$CBA_ORIGIN/api/schedules/day?day=$day&auto=1", CBA_REFERER))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            ScheduleGame(
+                scheduleId = o.optLong("scheduleId"),
+                home = o.optString("homeTeamName"),
+                away = o.optString("visitingTeamName"),
+                time = o.optString("scheduleTime"),
+                round = o.optInt("round"),
+                status = o.optInt("status"),
+                homeScore = o.optInt("homeTeamScore"),
+                awayScore = o.optInt("visitingTeamScore"),
+                quarter = o.optInt("quarter", 1),
+                minutes = o.optInt("minutes"),
+                seconds = o.optInt("seconds"),
+            )
+        }
+    }
+
+    /** 按 id 取当日赛程里的实时比分/状态/节次（比赛详情轮询用；比 baseInfo 更实时） */
+    suspend fun liveGame(scheduleId: Long, day: String): ScheduleGame? = withContext(Dispatchers.IO) {
+        schedules(day).firstOrNull { it.scheduleId == scheduleId }
+    }
+
+    /** CBA 官网：某节事件流（startNum 增量） */
+    suspend fun events(scheduleId: Long, quarter: Int, startNum: Int = 0): List<JSONObject> =
+        withContext(Dispatchers.IO) {
+            val obj = JSONObject(getParams(
+                "/api/schedule-eventses/filterPage?startNum=$startNum",
+                mapOf("scheduleId" to scheduleId.toString(), "quarterNum" to quarter)
+            ))
+            val arr = obj.optJSONArray("records") ?: JSONArray()
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+        }
+
+    /** CBA 官网：球员名单 + 技术统计（含首发标记、号码） */
+    suspend fun boxscore(scheduleId: Long): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject(getParams("/api/player-match-datas/data-count",
+            mapOf("scheduleId" to scheduleId.toString())))
+    }
+
+    /** CBA 官网：球员高阶数据 */
+    suspend fun advancedStats(scheduleId: Long): JSONArray = withContext(Dispatchers.IO) {
+        val r = getParams("/api/player-match-datas/advance-count",
+            mapOf("scheduleId" to scheduleId.toString()))
+        runCatching { JSONArray(r) }.getOrDefault(JSONArray())
+    }
+
+    /** CBA 官网：比赛基础信息（比分、节次、状态） */
+    suspend fun baseInfo(scheduleId: Long): JSONObject = withContext(Dispatchers.IO) {
+        runCatching {
+            JSONObject(get("$CBA_ORIGIN/api/team-match-datas/getMatchDataReport/baseInfo/$scheduleId", CBA_REFERER))
+        }.getOrDefault(JSONObject())
+    }
+
+    /** CBA 官网：球队四要素对比 */
+    suspend fun fourElements(scheduleId: Long): JSONArray = withContext(Dispatchers.IO) {
+        val r = getParams("/api/teams/four-elements",
+            mapOf("scheduleId" to scheduleId.toString()))
+        runCatching { JSONArray(r) }.getOrDefault(JSONArray())
+    }
+
+    /** CBA 官网：球队投篮统计 */
+    suspend fun teamShoot(scheduleId: Long): JSONArray = withContext(Dispatchers.IO) {
+        val r = getParams("/api/team-match-datas/schedule-shoot-list",
+            mapOf("pageNumber" to "1", "pageSize" to "20",
+                  "scheduleId" to scheduleId.toString()))
+        runCatching { JSONArray(r) }.getOrDefault(JSONArray())
+    }
+
+    // ---------- 贝泰公网实时接口（ApiDownload.dll 写死，明文 JSON，必带 source=CDV） ----------
+
+    private val beitaiLive = "$MIS_ORIGIN/beitai/api/live"
+
+    /** 明文请求，绝不能带 isEncrypt 头 */
+    private fun beitaiGet(path: String): String {
+        val req = Request.Builder()
+            .url("$beitaiLive/$path")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .header("Referer", "$MIS_ORIGIN/")
+            .header("Cache-Control", "no-cache")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code} $path")
+            val body = resp.body?.string() ?: ""
+            // 不带 source=CDV 时接口照样 200，但只返回 {"CONTEXT_PATH":"/beitai"}，必须识别
+            if (body.contains("CONTEXT_PATH")) throw Exception("贝泰接口缺少 source=CDV")
+            body
+        }
+    }
+
+    @Volatile private var matchsCachedAt = 0L
+    private var matchsCache: List<BeitaiMatch> = emptyList()
+
+    /** 全赛季赛程（490 场，265KB）：2 秒内复用缓存，避免首页/比赛页重复下载 */
+    suspend fun beitaiMatchs(): List<BeitaiMatch> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - matchsCachedAt < 2000L && matchsCache.isNotEmpty()) return@withContext matchsCache
+        val obj = JSONObject(beitaiGet("get_cba_matchs?source=CDV"))
+        val arr = obj.optJSONArray("list") ?: throw Exception("贝泰赛程为空")
+        val list = (0 until arr.length()).mapNotNull { i ->
+            runCatching { BeitaiParser.parseMatch(arr.getJSONObject(i)) }.getOrNull()
+        }
+        if (list.isEmpty()) throw Exception("贝泰赛程解析为空")
+        matchsCache = list
+        matchsCachedAt = now
+        list
+    }
+
+    /** 按日期取赛程（替代官网 schedules/day） */
+    suspend fun beitaiSchedules(day: String): List<ScheduleGame> = withContext(Dispatchers.IO) {
+        beitaiMatchs().filter { it.time.startsWith(day) }
+            .map { BeitaiParser.toScheduleGame(it) }
+            .sortedBy { it.time }
+    }
+
+    /** 按 scheduleId 取实时比分/状态（替代官网 liveGame + schedules/day） */
+    suspend fun beitaiLiveGame(scheduleId: Long): BeitaiMatch? = withContext(Dispatchers.IO) {
+        beitaiMatchs().firstOrNull { it.scheduleId == scheduleId }
+    }
+
+    /** 单场球员统计 + 场上五人真值 + 球队对比（替代官网 boxscore + 7 个 events 推导） */
+    suspend fun beitaiSummary(scheduleId: Long): BeitaiParser.SummaryResult = withContext(Dispatchers.IO) {
+        BeitaiParser.parseSummary(JSONObject(beitaiGet("summary?scheduleid=$scheduleId&source=CDV")))
+    }
+
+    /** 单场投篮/罚球事件（不含换人/犯规/暂停，仅作官网事件流兜底） */
+    suspend fun beitaiPlayByPlay(scheduleId: Long): List<JSONObject> = withContext(Dispatchers.IO) {
+        val arr = JSONObject(beitaiGet("playbyplay?scheduleid=$scheduleId&source=CDV"))
+            .optJSONArray("events") ?: JSONArray()
+        (0 until arr.length()).map { arr.getJSONObject(it) }
+    }
+
+    /** 贝泰资源库：按轮次拿赛程（HTML 表格） */
+    suspend fun roundSchedule(round: Int): List<RoundGame> = withContext(Dispatchers.IO) {
+        val html = get(
+            "$MIS_ORIGIN/beitai/api/schedule/getroundschedule?round=$round&leagueid=401",
+            "$MIS_ORIGIN/", decrypt = false
+        )
+        val rows = Regex("<tr>(.*?)</tr>", RegexOption.DOT_MATCHES_ALL).findAll(html)
+        rows.mapNotNull { row ->
+            val cells = Regex("<td.*?>(.*?)</td>", RegexOption.DOT_MATCHES_ALL)
+                .findAll(row.value).map { strip(it.value) }.toList()
+            if (cells.size < 4 || cells[0] != "CBA") return@mapNotNull null
+            val sid = Regex("scheduleid=(\\d+)").find(row.value)?.groupValues?.get(1)?.toLongOrNull()
+                ?: return@mapNotNull null
+            RoundGame(sid, cells[1], cells[2], cells[3])
+        }.toList()
+    }
+
+    /**
+     * 贝泰资源库：赛前背景卡（prematch XML，实测 235KB）。
+     * 所有字段都是标签属性，不是子元素；请求必须带 isEncrypt 头（明文不解密），否则 404。
+     *  - MatchInfo: Venue / RoundCN / Phase / MatchDate
+     *  - Team(TeamOrder=1/2): CoachName / CocahName_ENG(原站拼写) / TeamName_Flag
+     *  - HomeRecord / AwayRecord: TotalWins/TotalLoss/HomeWins/HomeLoss/AwayWins/AwayLoss
+     *  - HeadToHead: SeasonHomeWins / SeasonHomeLoss / HistoryHomeWins / HistoryHomeLoss
+     *  - TeamRank > Team(Team_Flag): Place
+     *  - Schedules > Previous5Games / Next5Games > Home|Away > Schedule
+     */
+    suspend fun background(scheduleId: Long): BackgroundCard = withContext(Dispatchers.IO) {
+        val xml = get(
+            "$MIS_ORIGIN/beitai/api/live/prematch?scheduleid=$scheduleId",
+            "$MIS_ORIGIN/", decrypt = false
+        )
+        fun attrOf(attrs: String, key: String): String =
+            Regex("$key\\s*=\\s*\"([^\"]*)\"").find(attrs)?.groupValues?.get(1)?.trim() ?: ""
+        fun tagAttrs(tag: String): String =
+            Regex("<$tag\\b([^>]*)>").find(xml)?.groupValues?.get(1) ?: ""
+        fun block(tag: String): String =
+            Regex("(?is)<$tag\\b[^>]*>(.*?)</$tag>").find(xml)?.groupValues?.get(1) ?: ""
+
+        val matchInfo = tagAttrs("MatchInfo")
+        val teamTags = Regex("<Team\\b([^>]*)>").findAll(xml).map { it.groupValues[1] }.toList()
+        fun teamAttr(order: String, key: String): String =
+            teamTags.firstOrNull { Regex("TeamOrder\\s*=\\s*\"$order\"").containsMatchIn(it) }
+                ?.let { attrOf(it, key) } ?: ""
+        val homeFlag = teamAttr("1", "TeamName_Flag")
+        val awayFlag = teamAttr("2", "TeamName_Flag")
+
+        val rankBlock = block("TeamRank")
+        val rankOf: (String) -> String = { flag ->
+            if (flag.isBlank()) ""
+            else Regex("<Team\\b([^>]*)>").findAll(rankBlock).mapNotNull { m ->
+                val a = m.groupValues[1]
+                if (attrOf(a, "Team_Flag") == flag) attrOf(a, "Place") else null
+            }.firstOrNull()?.let { "第${it}名" } ?: ""
+        }
+
+        val recordOf: (String) -> String = { tag ->
+            val a = tagAttrs(tag)
+            if (a.isBlank()) ""
+            else "${attrOf(a, "TotalWins")}胜${attrOf(a, "TotalLoss")}负 · " +
+                "主${attrOf(a, "HomeWins")}胜${attrOf(a, "HomeLoss")}负 / " +
+                "客${attrOf(a, "AwayWins")}胜${attrOf(a, "AwayLoss")}负"
+        }
+
+        val h2hAttrs = tagAttrs("HeadToHead")
+        val h2h = if (h2hAttrs.isBlank()) "" else listOf(
+            "本赛季 ${attrOf(h2hAttrs, "SeasonHomeWins")}胜${attrOf(h2hAttrs, "SeasonHomeLoss")}负",
+            "历史 ${attrOf(h2hAttrs, "HistoryHomeWins")}胜${attrOf(h2hAttrs, "HistoryHomeLoss")}负",
+        ).joinToString(" · ")
+
+        /** 解析近 5 场 / 未来 5 场：side="Home"|"Away" 对应 XML 内层，flag 为该队简称 */
+        fun schedulesOf(outer: String, side: String, flag: String, withScore: Boolean): List<String> {
+            val outerBlock = block(outer)
+            if (outerBlock.isBlank()) return emptyList()
+            val sideBlock = Regex("(?is)<$side\\b[^>]*>(.*?)</$side>").find(outerBlock)
+                ?.groupValues?.get(1) ?: return emptyList()
+            return Regex("<Schedule\\b([^>]*)>").findAll(sideBlock).mapNotNull { m ->
+                val a = m.groupValues[1]
+                val date = attrOf(a, "MatchDate").takeLast(5).replace(".", "-")
+                val hFlag = attrOf(a, "HomeTeamName_Flag")
+                val aFlag = attrOf(a, "AwayTeamName_Flag")
+                val isHome = hFlag == flag
+                val opp = if (isHome) aFlag else hFlag
+                if (date.isBlank() || opp.isBlank()) return@mapNotNull null
+                if (withScore) {
+                    val homePts = attrOf(a, "HomeTeamScore")
+                    val awayPts = attrOf(a, "AwayTeamScore")
+                    val (mine, theirs) = if (isHome) homePts to awayPts else awayPts to homePts
+                    val wl = if (attrOf(a, "WinOrLoss").equals("Win", true)) "胜" else "负"
+                    "$date $wl $mine:$theirs $opp"
+                } else {
+                    "$date ${if (isHome) "vs" else "@"} $opp"
+                }
+            }.toList()
+        }
+
+        BackgroundCard(
+            venue = attrOf(matchInfo, "Venue"),
+            roundCn = attrOf(matchInfo, "RoundCN"),
+            phase = attrOf(matchInfo, "Phase"),
+            matchDate = attrOf(matchInfo, "MatchDate"),
+            homeCoach = teamAttr("1", "CoachName"),
+            awayCoach = teamAttr("2", "CoachName"),
+            homeCoachEn = teamAttr("1", "CocahName_ENG"),
+            awayCoachEn = teamAttr("2", "CocahName_ENG"),
+            h2h = h2h,
+            homeRank = rankOf(homeFlag),
+            awayRank = rankOf(awayFlag),
+            homeRecord = recordOf("HomeRecord"),
+            awayRecord = recordOf("AwayRecord"),
+            homeRecent = schedulesOf("Previous5Games", "Home", homeFlag, true),
+            awayRecent = schedulesOf("Previous5Games", "Away", awayFlag, true),
+            homeNext = schedulesOf("Next5Games", "Home", homeFlag, false),
+            awayNext = schedulesOf("Next5Games", "Away", awayFlag, false),
+        )
+    }
+
+    /** CBA 官网：某队某赛季教练信息（主教练/助教/英文名；官网与贝泰均无教练照片） */
+    suspend fun coach(teamId: Long, season: String = ""): CoachInfo = withContext(Dispatchers.IO) {
+        val path = if (season.isBlank()) "/api/teams/$teamId"
+                    else "/api/team-child/getTeamCoach?teamId=$teamId&season=$season"
+        val o = runCatching {
+            JSONObject(get("$CBA_ORIGIN$path", CBA_REFERER))
+        }.getOrDefault(JSONObject())
+        CoachInfo(
+            name = o.optString("coachCnName").ifBlank { o.optString("coach") },
+            enName = o.optString("coachEnName"),
+            assistants = o.optString("assCoachNames"),
+            coachId = o.optLong("coachId"),
+            picUrl = "",
+        )
+    }
+
+    /** CBA 官网：全部球队列表 */
+    suspend fun teams(): List<TeamInfo> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(get("$CBA_ORIGIN/api/teams/teamList", CBA_REFERER))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            TeamInfo(
+                teamId = o.optLong("teamId"),
+                name = o.optString("teamCnAlias"),
+                logo = o.optString("teamLogo"),
+            )
+        }
+    }
+
+    /** 官网当前赛季值：getSeason 里 isDefault=1 的 value（如 2026），兜底取第一条 */
+    suspend fun currentSeason(): String = withContext(Dispatchers.IO) {
+        val arr = JSONArray(get("$CBA_ORIGIN/api/com-code-tables/getSeason", CBA_REFERER))
+        val items = (0 until arr.length()).map { arr.getJSONObject(it) }
+        items.firstOrNull { it.optInt("isDefault") == 1 }?.optString("value")
+            ?: items.firstOrNull()?.optString("value") ?: ""
+    }
+
+    /** 官网：某赛季战绩排名（2026-12-21 实测 20 队，字段与官网战绩排行页一致） */
+    suspend fun standings(season: String): List<TeamStanding> = withContext(Dispatchers.IO) {
+        val obj = JSONObject(get("$CBA_ORIGIN/api/teams/seasons/$season/standings", CBA_REFERER))
+        val arr = obj.optJSONArray("list") ?: JSONArray()
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            TeamStanding(
+                rank = o.optInt("rank"),
+                teamId = o.optLong("teamId"),
+                name = o.optString("teamName"),
+                games = o.optInt("scheduleNumber"),
+                wins = o.optInt("winNum"),
+                losses = o.optInt("lossNum"),
+                winRate = o.optString("winRate"),
+                points = o.optInt("integral"),
+                avgPoints = o.optString("avgPoints"),
+                avgLossPoints = o.optString("avgLossPoints"),
+                winLossRate = o.optString("winLossRate"),
+                hostRecord = "${o.optInt("hostWinNum")}胜${o.optInt("hostLossNum")}负",
+                guestRecord = "${o.optInt("guestWinNum")}胜${o.optInt("guestLossNum")}负",
+                last10 = "${o.optInt("latestWinNum")}胜${o.optInt("latestLossNum")}负",
+                streak = o.optInt("continuous"),
+                streakType = o.optInt("continuousType"),
+            )
+        }.sortedBy { it.rank }
+    }
+
+    /** CBA 官网：某队的赛季列表（2014 至今，isDefault=1 为当前赛季） */
+    suspend fun seasons(teamId: Long): List<SeasonOption> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(get("$CBA_ORIGIN/api/com-code-tables/getPlayerSeason?teamId=$teamId", CBA_REFERER))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            SeasonOption(
+                key = o.optString("key"),
+                value = o.optString("value"),
+                isDefault = o.optInt("isDefault"),
+            )
+        }
+    }
+
+    /** CBA 官网：某队主色（#RRGGBB），用于球员资料卡顶部色条；失败返回空串 */
+    suspend fun teamColor(teamId: Long): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = JSONObject(get("$CBA_ORIGIN/api/team-color/$teamId", CBA_REFERER))
+            val c = o.optString("color").ifBlank { o.optString("teamColor") }
+            if (c.startsWith("#")) c else ""
+        }.getOrDefault("")
+    }
+
+    /** CBA 官网：某队某赛季的球员花名册（含照片/身高/体重/位置/队长/伤停/外援） */
+    suspend fun roster(teamId: Long, season: String): List<RosterPlayer> = withContext(Dispatchers.IO) {
+        val arr = JSONArray(get("$CBA_ORIGIN/api/teams/$teamId/seasons/$season/players", CBA_REFERER))
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            val pid = o.optLong("playerId")
+            val name = o.optString("cnAliasShow").ifBlank { o.optString("cnAlias") }
+            if (pid == 0L || name.isBlank()) return@mapNotNull null
+            RosterPlayer(
+                playerId = pid,
+                name = name,
+                number = o.optString("number"),
+                position = o.optString("position").ifBlank { o.optString("positionDescription") },
+                height = o.optInt("height"),
+                weight = o.optInt("weight"),
+                age = o.optInt("age"),
+                birthday = o.optString("birthDate"),
+                nationality = o.optString("nationality"),
+                isCaptain = o.optBoolean("isCaptain"),
+                isInjury = o.optBoolean("isInjury"),
+                isForeign = o.optInt("isThree") == 1,
+                picUrl = o.optString("playerPic"),
+            )
+        }
+    }
+
+    /** 官网：某球员生涯赛季数据（player-base-list，countRanger=0 为赛季总计） */
+    suspend fun playerSeasonStats(playerId: Long, matchTypeId: Int = 1): List<PlayerSeasonStat> =
+        withContext(Dispatchers.IO) {
+            val r = JSONObject(getParams("/api/player-base-list", mapOf(
+                "matchTypeId" to matchTypeId,
+                "countRanger" to 0,
+                "playerId" to playerId,
+                "pageNumber" to 1,
+                "pageSize" to 300,
+            )))
+            val arr = r.optJSONArray("records") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val games = runCatching { o.optString("playerTimes").toDoubleOrNull()?.toInt() ?: 0 }.getOrDefault(0)
+                val season = o.optInt("season")
+                if (season == 0 || games <= 0) return@mapNotNull null
+                fun d(k: String) = runCatching { o.optString(k).toDoubleOrNull() ?: 0.0 }.getOrDefault(0.0)
+                PlayerSeasonStat(
+                    season = season,
+                    team = o.optString("teamCnAlias"),
+                    games = games,
+                    starts = o.optInt("gameStartNum"),
+                    points = d("points") / games,
+                    rebounds = d("rebounds") / games,
+                    assists = d("assists") / games,
+                    steals = d("steals") / games,
+                    blocks = d("blocked") / games,
+                    fgPct = o.optString("fieldGoalsPercentage"),
+                    tpPct = o.optString("threePointPercentage"),
+                    ftPct = o.optString("freeThrowsPercentage"),
+                    minutes = d("minutes") / games,
+                )
+            }
+        }
+
+    // ---------- 赛前前瞻（portal-server 明文） ----------
+
+    /** portal 明文请求：返回 data 节点，不做 AES 解密 */
+    private fun portalGet(path: String, params: Map<String, Any>): JSONObject {
+        val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
+        val query = params.entries.joinToString("&") { (k, v) -> "${enc(k)}=${enc(v.toString())}" }
+        val req = Request.Builder()
+            .url("$PORTAL_ORIGIN$path?$query")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .header("Referer", "https://www.cbaleague.com/")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code} $path")
+            val obj = JSONObject(resp.body?.string() ?: "{}")
+            if (obj.optInt("code", -1) != 200) throw Exception("portal 异常: ${obj.optString("message")}")
+            obj.optJSONObject("data") ?: JSONObject()
+        }
+    }
+
+    /**
+     * 查某场比赛的「CBA常规赛数据前瞻」文章。
+     * 标题格式：CBA常规赛数据前瞻：主队VS客队（M月D日）
+     * 找不到返回 null（官网偶尔不发，属正常，不抛错）。
+     */
+    suspend fun findPreview(home: String, away: String, day: String, maxPages: Int = 10): MatchPreview? =
+        withContext(Dispatchers.IO) {
+            val dt = try {
+                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).parse(day)
+            } catch (e: Exception) { null } ?: return@withContext null
+            val cal = Calendar.getInstance().apply { time = dt }
+            val dateTag = "${cal.get(Calendar.MONTH) + 1}月${cal.get(Calendar.DAY_OF_MONTH)}日"
+
+            var best: JSONObject? = null
+            var bestScore = 0
+            for (page in 1..maxPages) {
+                val items = try {
+                    portalGet("/news/list", mapOf("page" to page, "publishTime" to -1))
+                        .optJSONArray("data") ?: break
+                } catch (e: Exception) { break }
+                if (items.length() == 0) break
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val title = (item.optString("title")).replace("[br]", " ")
+                    if (!title.contains("数据前瞻") || !title.contains(home) || !title.contains(away)) continue
+                    val score = if (title.contains(dateTag)) 2 else 1
+                    if (score > bestScore) { bestScore = score; best = item }
+                }
+                if (bestScore == 2) break   // 精确命中日期，停止翻页
+            }
+            val item = best ?: return@withContext null
+            val detail = try {
+                portalGet("/news/detail", mapOf("id" to item.optString("id")))
+            } catch (e: Exception) { return@withContext null }
+            val html = detail.optString("detail_content")
+            MatchPreview(
+                id = item.optString("id"),
+                title = item.optString("title").replace("[br]", " "),
+                publishDate = detail.optString("publish_date").ifBlank { item.optString("publish_date") },
+                origin = detail.optString("origin").ifBlank { item.optString("origin") },
+                url = "https://www.cbaleague.com/#/news/detail/${item.optString("id")}",
+                text = htmlToText(html),
+                blocks = parsePreviewBlocks(html),
+            )
+        }
+
+    /**
+     * 结构化解析前瞻正文：按文档顺序扫 <p> 和 <table>。
+     * - <p> → Paragraph
+     * - <table> → 三列对比表（主队值 | 指标 | 客队值），首行为表头
+     * 这样 App 端能把表格渲染成对齐的三列表，而不是被拍成一维文本。
+     */
+    private fun parsePreviewBlocks(html: String): List<PreviewBlock> {
+        if (html.isBlank()) return emptyList()
+        var s = Regex("(?is)<(script|style)[^>]*>.*?</\\1>").replace(html, " ")
+
+        val token = Regex(
+            """(?is)<p[^>]*>(.*?)</p>|<table[^>]*>(.*?)</table>"""
+        )
+        val blocks = mutableListOf<PreviewBlock>()
+        for (m in token.findAll(s)) {
+            val pBody = m.groupValues[1]
+            val tableBody = m.groupValues[2]
+            if (pBody.isNotEmpty()) {
+                val text = cleanInline(pBody)
+                if (text.isNotBlank()) blocks.add(PreviewBlock.Paragraph(text))
+            } else if (tableBody.isNotEmpty()) {
+                val rows = tableBody.findTableRows()
+                if (rows.size >= 2) {
+                    val head = rows[0]
+                    val title = head.getOrElse(1) { "" }
+                    val home = head.getOrElse(0) { "" }
+                    val away = head.getOrElse(2) { "" }
+                    val data = rows.drop(1).mapNotNull { r ->
+                        if (r.size < 3) null else PreviewBlock.CompareTable.Row(
+                            homeValue = r[0], label = r[1], awayValue = r[2]
+                        )
+                    }
+                    if (data.isNotEmpty()) {
+                        blocks.add(PreviewBlock.CompareTable(title, home, away, data))
+                    }
+                }
+            }
+        }
+        return blocks
+    }
+
+    /** 从一个 <table> 片段里抽出每行 td 的纯文本 */
+    private fun String.findTableRows(): List<List<String>> =
+        Regex("""(?is)<tr[^>]*>(.*?)</tr>""").findAll(this).map { tr ->
+            Regex("""(?is)<t[dh][^>]*>(.*?)</t[dh]>""").findAll(tr.groupValues[1]).map { td ->
+                cleanInline(td.groupValues[1])
+            }.toList()
+        }.toList()
+
+    /** 去标签 + 解常见 HTML 实体 + 合并空白（单元格/段落内联文本用） */
+    private fun cleanInline(raw: String): String {
+        var s = Regex("<[^>]+>").replace(raw, "")
+        s = s.replace("&nbsp;", " ").replace("&amp;", "&")
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&middot;", "·").replace("&hellip;", "…")
+            .replace("&quot;", "\"").replace("&#39;", "'")
+        return Regex("\\s+").replace(s, " ").trim()
+    }
+
+    /** 新闻正文 HTML → 纯文本（去 script/style，块级标签换行，td 用 | 分隔） */
+    private fun htmlToText(html: String): String {
+        if (html.isBlank()) return ""
+        var s = Regex("(?is)<(script|style)[^>]*>.*?</\\1>").replace(html, " ")
+        s = Regex("(?i)<br\\s*/?>").replace(s, "\n")
+        s = Regex("(?i)</(p|div|tr|h[1-6]|li|section)>").replace(s, "\n")
+        s = Regex("(?i)</td>").replace(s, " | ")
+        s = Regex("<[^>]+>").replace(s, "")
+        s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        return s.lines().map { it.trim().trim('|').trim() }.filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    private fun strip(s: String) = Regex("<[^>]+>").replace(s, "").trim()
+}
