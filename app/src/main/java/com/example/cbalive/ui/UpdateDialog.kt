@@ -24,17 +24,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.cbalive.BuildConfig
+import com.example.cbalive.update.CheckResult
 import com.example.cbalive.update.ReleaseInfo
 import com.example.cbalive.update.UpdateChecker
 import com.example.cbalive.update.UpdateConfig
 import kotlinx.coroutines.launch
 
 /**
- * 顶栏「检查更新」入口 + 更新提示弹窗（样式框架）。
+ * 顶栏「检查更新」入口 + 更新提示弹窗。
  *
- * - 静默检查，失败只弹 Toast，不打断比赛
- * - 未配置仓库地址时直接提示「尚未配置更新源」
- * - 下载进度展示；安装必须用户点确认
+ * - 静默检查，失败只弹 Toast 且明确区分「已是最新」与「检查失败」
+ * - 检查与下载均支持官方地址 + 镜像自动回退，也可手动选「镜像下载」
+ * - 下载进度展示；安装必须用户点确认（比赛中弹安装框是灾难）
  */
 @Composable
 fun UpdateCheckButton() {
@@ -45,6 +46,21 @@ fun UpdateCheckButton() {
     var downloading by remember { mutableStateOf(false) }
     var showDialog by remember { mutableStateOf(false) }
 
+    fun startDownload(urls: List<String>) {
+        if (downloading) return
+        downloading = true
+        scope.launch {
+            val apk = UpdateChecker.download(context, urls) { }
+            downloading = false
+            showDialog = false
+            if (apk != null) {
+                UpdateChecker.install(context, apk)   // 调起系统安装，用户仍需确认
+            } else {
+                Toast.makeText(context, "所有下载源均失败，请检查网络", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     IconButton(onClick = {
         if (!UpdateConfig.ready) {
             Toast.makeText(context, "尚未配置更新源", Toast.LENGTH_SHORT).show()
@@ -53,14 +69,19 @@ fun UpdateCheckButton() {
         if (checking || downloading) return@IconButton
         checking = true
         scope.launch {
-            val info = UpdateChecker.checkLatest()
-            checking = false
-            if (info != null) {
-                release = info
-                showDialog = true
-            } else {
-                Toast.makeText(context, "已是最新版本", Toast.LENGTH_SHORT).show()
+            when (val result = UpdateChecker.checkLatest()) {
+                is CheckResult.NewVersion -> {
+                    release = result.info
+                    showDialog = true
+                }
+                CheckResult.UpToDate -> {
+                    Toast.makeText(context, "已是最新版本", Toast.LENGTH_SHORT).show()
+                }
+                is CheckResult.Failed -> {
+                    Toast.makeText(context, "检查更新失败（${result.reason.take(60)}）", Toast.LENGTH_LONG).show()
+                }
             }
+            checking = false
         }
     }) {
         Icon(Icons.Default.SystemUpdate, contentDescription = "检查更新")
@@ -82,22 +103,17 @@ fun UpdateCheckButton() {
                     if (downloading) {
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = {
+                            startDownload(info.apkMirrorUrls)  // 跳过 GitHub 直连，直接走镜像
+                        }) { Text("使用镜像下载", style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             },
             confirmButton = {
                 TextButton(enabled = !downloading, onClick = {
-                    downloading = true
-                    scope.launch {
-                        val apk = UpdateChecker.download(context, info.apkUrl) { }
-                        downloading = false
-                        showDialog = false
-                        if (apk != null) {
-                            UpdateChecker.install(context, apk)   // 调起系统安装，用户仍需确认
-                        } else {
-                            Toast.makeText(context, "下载失败，请检查网络", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    startDownload(info.apkUrls)     // 直连优先，失败自动切镜像
                 }) { Text(if (downloading) "下载中…" else "下载更新") }
             },
             dismissButton = {
