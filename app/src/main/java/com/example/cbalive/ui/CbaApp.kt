@@ -21,6 +21,7 @@ import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -105,6 +106,7 @@ fun CbaApp(vm: MainViewModel) {
     val dataSource by vm.dataSource.collectAsState()
     val keepScreenOn by vm.keepScreenOn.collectAsState()
     val pollMs by vm.pollMs.collectAsState()
+    val previewInsight by vm.previewInsight.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
     var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
@@ -112,8 +114,8 @@ fun CbaApp(vm: MainViewModel) {
         resetTicks = resetTicks + (key to (resetTicks[key] ?: 0) + 1)
     }
 
-    // 手势/物理返回：子页面回上一层，顶层 tab 交给系统退出
-    BackHandler(enabled = screen == SCREEN_MATCH || screen == SCREEN_PLAYER
+    // 手势/物理返回：前瞻回来源页、子页面回上一层，顶层 tab 交给系统退出
+    BackHandler(enabled = screen == SCREEN_PREVIEW || screen == SCREEN_MATCH || screen == SCREEN_PLAYER
         || (screen == SCREEN_TEAMS && selectedTeam != null)) {
         vm.onBack()
     }
@@ -125,7 +127,31 @@ fun CbaApp(vm: MainViewModel) {
 
     Scaffold(
         topBar = {
-            if (screen != SCREEN_PLAYER) {
+            if (screen == SCREEN_PREVIEW) {
+                // 前瞻页独立顶栏：左上角返回与系统返回手势共用 closePreview()
+                TopAppBar(
+                    title = { Text("赛前前瞻", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = { vm.closePreview() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        val rc = previewInsight?.roundCn.orEmpty()
+                        if (rc.isNotBlank()) {
+                            Box(
+                                Modifier.padding(end = 12.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.11f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(rc, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    },
+                )
+            } else if (screen != SCREEN_PLAYER) {
                 TopAppBar(
                     title = {
                         Column {
@@ -151,7 +177,7 @@ fun CbaApp(vm: MainViewModel) {
             }
         },
         bottomBar = {
-            if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER) {
+            if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = screen == SCREEN_TODAY,
@@ -183,14 +209,16 @@ fun CbaApp(vm: MainViewModel) {
                 refreshing = refreshing,
                 onRefresh = { vm.refreshCurrent() },
             )
-            Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER)) {
+            Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
                 when (screen) {
                     SCREEN_TODAY -> GamePicker(schedules, previews, loading,
                         resetTick = resetTicks[SCREEN_TODAY] ?: 0,
-                        onPick = { vm.loadMatch(it) })
+                        onPick = { vm.loadMatch(it) },
+                        onPreview = { vm.openPreview(it) })
                     SCREEN_HISTORY -> HistoryScreen(vm, resetTicks[SCREEN_HISTORY] ?: 0)
                     SCREEN_TEAMS -> TeamsScreen(vm, resetTicks[SCREEN_TEAMS] ?: 0)
                     SCREEN_PLAYER -> PlayerCardScreen(vm)
+                    SCREEN_PREVIEW -> PreviewInsightScreen(vm)
                     SCREEN_MATCH -> Column(Modifier.fillMaxSize()) {
                         ScoreBar(state)
                         TabRow(selectedTabIndex = tab) {
@@ -338,14 +366,14 @@ private fun GamePicker(
     loading: Boolean,
     resetTick: Int,
     onPick: (ScheduleGame) -> Unit,
+    onPreview: (ScheduleGame) -> Unit,
 ) {
-    var fullPreview by remember { mutableStateOf<MatchPreview?>(null) }
     val listState = rememberLazyListState()
     ScrollToTopOnTick(resetTick, listState)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("选择比赛", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        Text("点击比赛看实时数据 · 有前瞻的场次点摘要看全文", fontSize = 12.sp,
+        Text("点击比赛看实时数据 · 有前瞻的场次点「赛前前瞻」看完整版面", fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         if (loading && schedules.isEmpty()) {
@@ -379,16 +407,19 @@ private fun GamePicker(
                             }
                             if (pv != null) {
                                 Spacer(Modifier.height(10.dp))
-                                Column(Modifier.fillMaxWidth().clickable { fullPreview = pv }) {
-                                    Text("📋 赛前前瞻：${pv.title}", fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium, color = DefaultAwayColor,
+                                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                Spacer(Modifier.height(8.dp))
+                                Column(Modifier.fillMaxWidth().clickable { onPreview(g) }) {
+                                    Text("📋 赛前前瞻 · 数据版面", fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1)
                                     Spacer(Modifier.height(3.dp))
-                                    Text(pv.text.take(90).replace("\n", " "), fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2)
-                                    Text("点击查看全文 →", fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("场均对比 · 近五次交锋 · 核心球员 · 上一场表现 · 近期缺阵 · 里程碑",
+                                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("点击查看赛前前瞻 →", fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -397,80 +428,6 @@ private fun GamePicker(
             }
         }
     }
-
-    fullPreview?.let { pv ->
-        AlertDialog(
-            onDismissRequest = { fullPreview = null },
-            title = { Text(pv.title, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("${pv.publishDate} · ${pv.origin}", fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    if (pv.blocks.isEmpty()) {
-                        Text(pv.text, fontSize = 13.sp, lineHeight = 20.sp)
-                    } else {
-                        pv.blocks.forEach { block ->
-                            when (block) {
-                                is PreviewBlock.Paragraph -> {
-                                    Text(block.text, fontSize = 13.sp, lineHeight = 20.sp)
-                                    Spacer(Modifier.height(6.dp))
-                                }
-                                is PreviewBlock.CompareTable -> PreviewCompareTable(block)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { fullPreview = null }) { Text("关闭") } },
-        )
-    }
-}
-
-/** 前瞻里的三列对比表：主队值 | 指标 | 客队值 */
-@Composable
-private fun PreviewCompareTable(table: PreviewBlock.CompareTable) {
-    val cellW = 76.dp
-    val labelW = 96.dp
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-    ) {
-        // 表头：主队名 | 表标题 | 客队名
-        Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(table.homeName, modifier = Modifier.width(cellW), fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, color = DefaultHomeColor,
-                textAlign = TextAlign.Center, maxLines = 1)
-            Text(table.title, modifier = Modifier.weight(1f), fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
-            Text(table.awayName, modifier = Modifier.width(cellW), fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, color = DefaultAwayColor,
-                textAlign = TextAlign.Center, maxLines = 1)
-        }
-        // 数据行
-        table.rows.forEach { r ->
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(r.homeValue, modifier = Modifier.width(cellW), fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium, color = DefaultHomeColor,
-                    textAlign = TextAlign.Center)
-                Text(r.label, modifier = Modifier.weight(1f), fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                Text(r.awayValue, modifier = Modifier.width(cellW), fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium, color = DefaultAwayColor,
-                    textAlign = TextAlign.Center)
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        }
-    }
-    Spacer(Modifier.height(10.dp))
 }
 
 /** 比分条：主队左（蓝）客队右（珊瑚），固定 主-客 顺序 */
@@ -633,6 +590,7 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
     val sortKey by vm.statSortKey.collectAsState()
     val sortAsc by vm.statSortAsc.collectAsState()
     val dataSource by vm.dataSource.collectAsState()
+    val previews by vm.previews.collectAsState()
     // 排序结果必须在 Composable 作用域派生：以 sortKey/sortAsc 为 remember key，
     // 保证点击表头后状态一变就立即重算列表（放在 LazyColumn content lambda 里读 StateFlow.value 不会重组）
     val homePlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtHome) {
@@ -685,6 +643,24 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         if (dataSource == SOURCE_BEITAI && s.shotPoints.isNotEmpty()) {
             item(key = "t_shot") { SectionTitle("投篮分布（贝泰坐标）") }
             item(key = "shot") { ShotChartCard(s) }
+        }
+        if (previews.containsKey(s.scheduleId)) {
+            item(key = "pv_entry") {
+                Card(Modifier.fillMaxWidth().clickable { vm.openPreviewById(s.scheduleId) }) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("📋 赛前前瞻 · 完整版面", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(2.dp))
+                            Text("场均对比 · 近五次交锋 · 核心球员 · 上一场表现 · 近期缺阵 · 里程碑",
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("查看 →", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
         }
         item(key = "t_bg") { SectionTitle("赛前背景") }
         item(key = "bg") { BackgroundCardView(s.background) }

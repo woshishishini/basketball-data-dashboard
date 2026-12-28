@@ -2,7 +2,11 @@ package com.example.cbalive.data
 
 import com.example.cbalive.domain.BeitaiMatch
 import com.example.cbalive.domain.BeitaiParser
+import com.example.cbalive.domain.PreviewParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -590,6 +594,113 @@ class Repository {
         s = Regex("<[^>]+>").replace(s, "")
         s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         return s.lines().map { it.trim().trim('|').trim() }.filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    // ---------- 赛前前瞻 · 结构化版面（XML + 前瞻文章 + 近期 summary） ----------
+
+    /** 贝泰 prematch XML 原文 */
+    private fun prematchXml(scheduleId: Long): String =
+        get("$MIS_ORIGIN/beitai/api/live/prematch?scheduleid=$scheduleId", "$MIS_ORIGIN/", decrypt = false)
+
+    private fun sameTeamName(a: String, b: String): Boolean {
+        if (a.length < 2 || b.length < 2) return false
+        return a == b || a.contains(b) || b.contains(a)
+    }
+
+    /** 某队在 [before] 之前最近 [limit] 场已结束比赛（时间倒序） */
+    private fun prevFinished(
+        all: List<BeitaiMatch>, team: String, before: String, sid: Long, limit: Int
+    ): List<BeitaiMatch> =
+        all.filter {
+            it.scheduleId != sid && (it.home == team || it.away == team) &&
+                it.time.isNotBlank() && it.time < before && BeitaiParser.normalizeStatus(it) == 4
+        }.sortedByDescending { it.time }.take(limit)
+
+    /**
+     * 组装赛前前瞻：prematch XML + 前瞻文章 + 两队最近 3 场 summary。
+     * 仅在用户打开前瞻页时触发一次（6 次并发 summary 约 100KB gzip），不占实时轮询带宽。
+     */
+    suspend fun previewInsight(game: ScheduleGame, article: MatchPreview?): PreviewInsight = withContext(Dispatchers.IO) {
+        val sid = game.scheduleId
+        val before = game.time
+        val xmlInfo = runCatching { PreviewParser.parseXml(prematchXml(sid)) }.getOrNull()
+        val artInfo = article?.let { runCatching { PreviewParser.parseArticle(it, game.home, game.away) }.getOrNull() }
+
+        // 队徽：官网 teamList（失败不影响其余区块）
+        val allTeams = runCatching { teams() }.getOrDefault(emptyList())
+        fun logoOf(name: String): String {
+            val t = allTeams.firstOrNull { it.name == name } ?: allTeams.firstOrNull { sameTeamName(it.name, name) }
+            val raw = t?.logo.orEmpty()
+            return if (raw.startsWith("//")) "https:$raw" else raw
+        }
+
+        // 两队最近 3 场已结束比赛：第 1 场 = 上一场表现；全部 = 近期缺阵判定
+        val all = runCatching { beitaiMatchs() }.getOrDefault(emptyList())
+        val homePrev = prevFinished(all, game.home, before, sid, 3)
+        val awayPrev = prevFinished(all, game.away, before, sid, 3)
+
+        val loaded: List<Triple<BeitaiMatch, String, BeitaiParser.SummaryResult?>> = coroutineScope {
+            (homePrev.map { it to game.home } + awayPrev.map { it to game.away }).map { (m, team) ->
+                async(Dispatchers.IO) {
+                    Triple(m, team, runCatching { beitaiSummary(m.scheduleId) }.getOrNull())
+                }
+            }.awaitAll()
+        }
+
+        fun rowsOf(m: BeitaiMatch, team: String, sum: BeitaiParser.SummaryResult?): List<PlayerStat> {
+            if (sum == null) return emptyList()
+            val side = if (m.home == team) 1 else 2
+            return sum.playerStats.filter { it.side == side }
+        }
+
+        fun buildLast(team: String, list: List<BeitaiMatch>): PreviewLastGame? {
+            val first = list.firstOrNull() ?: return null
+            val sum = loaded.firstOrNull { it.first.scheduleId == first.scheduleId && it.second == team }?.third
+                ?: return null
+            val mins = { s: String ->
+                s.split(":").let { p ->
+                    (p.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (p.getOrNull(1)?.toIntOrNull() ?: 0)
+                }
+            }
+            val top = rowsOf(first, team, sum).filter { it.minutes.isNotBlank() }
+                .sortedWith(compareByDescending<PlayerStat> { it.points }.thenByDescending { mins(it.minutes) })
+                .take(3)
+                .map {
+                    PreviewLastPlayer(
+                        it.name, it.number, it.minutes, it.points, it.rebounds,
+                        it.assists, it.steals, it.blocks, it.fgMade, it.fgAttempt,
+                    )
+                }
+            val isAway = first.home != team
+            return PreviewLastGame(
+                team = team,
+                date = first.time.drop(5).take(5),
+                isAway = isAway,
+                opponent = if (isAway) first.home else first.away,
+                scoreFor = if (isAway) first.awayScore else first.homeScore,
+                scoreAgainst = if (isAway) first.homeScore else first.awayScore,
+                players = top,
+            )
+        }
+
+        val homeLast = buildLast(game.home, homePrev)
+        val awayLast = buildLast(game.away, awayPrev)
+
+        fun loadedRows(team: String, list: List<BeitaiMatch>): List<List<PlayerStat>> =
+            list.mapNotNull { m ->
+                val item = loaded.firstOrNull { it.first.scheduleId == m.scheduleId && it.second == team }
+                    ?: return@mapNotNull null
+                item.third?.let { rowsOf(m, team, it) }
+            }
+        val homeAbsent = PreviewParser.findAbsent(xmlInfo?.home, loadedRows(game.home, homePrev))
+        val awayAbsent = PreviewParser.findAbsent(xmlInfo?.away, loadedRows(game.away, awayPrev))
+
+        PreviewParser.build(
+            game = game, article = article, xml = xmlInfo, art = artInfo,
+            homeLast = homeLast, awayLast = awayLast,
+            homeAbsent = homeAbsent, awayAbsent = awayAbsent,
+            homeLogo = logoOf(game.home), awayLogo = logoOf(game.away),
+        )
     }
 
     private fun strip(s: String) = Regex("<[^>]+>").replace(s, "").trim()

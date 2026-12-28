@@ -204,6 +204,115 @@ data class MatchPreview(
     val blocks: List<PreviewBlock> = emptyList(),  // 结构化正文，供全文弹窗排版
 )
 
+/** 赛前前瞻 · 结构化版面（贝泰 prematch XML + 官网数据前瞻文章 + 贝泰近期 summary） */
+data class PreviewInsight(
+    val scheduleId: Long,
+    val homeTeam: String,
+    val awayTeam: String,
+    val homeLogo: String = "",
+    val awayLogo: String = "",
+    val seasonLabel: String = "",       // 2026-2027
+    val phase: String = "",             // 常规赛
+    val roundCn: String = "",           // 第十九轮
+    val roundNo: Int = 0,
+    val dateShort: String = "",         // 12-28
+    val dateLong: String = "",          // 12月28日 周一
+    val timeText: String = "",          // 19:35 开赛
+    val venue: String = "",
+    val homeRank: Int = 0,
+    val awayRank: Int = 0,
+    val homeWins: Int = 0,
+    val homeLosses: Int = 0,
+    val awayWins: Int = 0,
+    val awayLosses: Int = 0,
+    val seasonGames: Int = 0,
+    val h2hTotal: PreviewH2H? = null,
+    val h2hLastSeason: PreviewH2H? = null,
+    val seasonCompare: List<PreviewCompareRow> = emptyList(),
+    val last5Compare: List<PreviewCompareRow> = emptyList(),
+    val last5Note: String = "",
+    val homeStars: List<PreviewStar> = emptyList(),
+    val awayStars: List<PreviewStar> = emptyList(),
+    val starsFromXml: Boolean = false,
+    val homeLastGame: PreviewLastGame? = null,
+    val awayLastGame: PreviewLastGame? = null,
+    val homeAbsent: List<PreviewAbsent> = emptyList(),
+    val awayAbsent: List<PreviewAbsent> = emptyList(),
+    val milestones: List<PreviewMilestone> = emptyList(),
+    val articleTitle: String = "",
+)
+
+/** 历史交锋一行：主队胜/负（负=客队胜） */
+data class PreviewH2H(
+    val label: String,
+    val note: String,
+    val homeWins: Int,
+    val homeLosses: Int,
+    val total: Int = homeWins + homeLosses,
+)
+
+/** 对比行：主队值 | 指标 | 客队值（"13胜 5负" / "91.3" / "46.9%"） */
+data class PreviewCompareRow(val label: String, val home: String, val away: String)
+
+/** 核心球员赛季场均（来源：前瞻文章，缺失时用贝泰 XML 兜底） */
+data class PreviewStar(
+    val name: String,
+    val games: Int,
+    val minutes: String,
+    val points: String,
+    val rebounds: String,
+    val assists: String,
+)
+
+/** 上一场表现 */
+data class PreviewLastGame(
+    val team: String,
+    val date: String,            // 12-25
+    val isAway: Boolean,
+    val opponent: String,
+    val scoreFor: Int,
+    val scoreAgainst: Int,
+    val players: List<PreviewLastPlayer> = emptyList(),
+) {
+    val win: Boolean get() = scoreFor > scoreAgainst
+    val margin: Int get() = kotlin.math.abs(scoreFor - scoreAgainst)
+}
+
+data class PreviewLastPlayer(
+    val name: String,
+    val number: String,
+    val minutes: String,
+    val points: Int,
+    val rebounds: Int,
+    val assists: Int,
+    val steals: Int,
+    val blocks: Int,
+    val fgMade: Int,
+    val fgAttempt: Int,
+)
+
+/** 近期缺阵：赛季轮换球员（场均 ≥15 分钟）连续 N 场 0 出场（出场记录推断，非官方伤情） */
+data class PreviewAbsent(
+    val name: String,
+    val number: String,
+    val games: Int,
+    val minutesAvg: Double,
+    val pointsAvg: Double,
+    val reboundsAvg: Double,
+    val assistsAvg: Double,
+    val streak: Int,
+)
+
+/** 里程碑：生涯数据 + 历史排名 + 距前一名差距 */
+data class PreviewMilestone(
+    val who: String,
+    val stat: String,       // 助攻 / 得分 / 篮板 / 抢断 / 盖帽
+    val value: String,      // "2837 次"
+    val rank: Int,
+    val tied: Boolean,      // 并列
+    val gap: String,        // "距第 2 差 177 次"，无则空
+)
+
 /** 球队条目（官网 teams/teamList） */
 data class TeamInfo(
     val teamId: Long,
@@ -273,9 +382,10 @@ data class PlayerSeasonStat(
     val minutes: Double = 0.0,
 )
 
-/** 页面导航：0=今日比赛 1=历史查询 2=球队查询 3=比赛详情 4=球员资料卡 */
+/** 页面导航：0=今日比赛 1=历史查询 2=球队查询 3=比赛详情 4=球员资料卡 5=赛前前瞻 */
 const val SCREEN_TODAY = 0
 const val SCREEN_HISTORY = 1
 const val SCREEN_TEAMS = 2
 const val SCREEN_MATCH = 3
 const val SCREEN_PLAYER = 4
+const val SCREEN_PREVIEW = 5

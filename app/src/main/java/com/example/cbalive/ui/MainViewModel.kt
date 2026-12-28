@@ -14,6 +14,7 @@ import com.example.cbalive.data.LogEntry
 import com.example.cbalive.data.MatchState
 import com.example.cbalive.data.MatchPreview
 import com.example.cbalive.data.PlayerStat
+import com.example.cbalive.data.PreviewInsight
 import com.example.cbalive.data.PlayerSeasonStat
 import com.example.cbalive.data.RosterPlayer
 import com.example.cbalive.data.SeasonOption
@@ -22,6 +23,7 @@ import com.example.cbalive.data.TeamStanding
 import com.example.cbalive.data.SCREEN_HISTORY
 import com.example.cbalive.data.SCREEN_MATCH
 import com.example.cbalive.data.SCREEN_PLAYER
+import com.example.cbalive.data.SCREEN_PREVIEW
 import com.example.cbalive.data.SCREEN_TEAMS
 import com.example.cbalive.data.SCREEN_TODAY
 import com.example.cbalive.data.AppDatabase
@@ -139,6 +141,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _previews = MutableStateFlow<Map<Long, MatchPreview>>(emptyMap())
     val previews: StateFlow<Map<Long, MatchPreview>> = _previews.asStateFlow()
 
+    /** 赛前前瞻 · 结构化版面数据（进入前瞻页时加载） */
+    private val _previewInsight = MutableStateFlow<PreviewInsight?>(null)
+    val previewInsight: StateFlow<PreviewInsight?> = _previewInsight.asStateFlow()
+    private val _previewLoading = MutableStateFlow(false)
+    val previewLoading: StateFlow<Boolean> = _previewLoading.asStateFlow()
+    private val _previewError = MutableStateFlow<String?>(null)
+    val previewError: StateFlow<String?> = _previewError.asStateFlow()
+
     /** 0=实时日志 1=数据统计 */
     private val _tab = MutableStateFlow(0)
     val tab: StateFlow<Int> = _tab.asStateFlow()
@@ -210,6 +220,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pollJob: Job? = null
     private var previewJob: Job? = null
+    private var previewDetailJob: Job? = null
+    /** 进入前瞻页前的页面（今日 / 历史 / 比赛详情），返回时逐层回退 */
+    private var previewFromScreen = SCREEN_TODAY
+    /** 当前前瞻页对应的比赛，供重试/刷新复用 */
+    private var previewGame: ScheduleGame? = null
     /** 首页赛程自动刷新（今日列表的状态/比分也要跟着走） */
     private var schedulePollJob: Job? = null
     /** 当前打开的比赛，供下拉刷新/回前台立即重拉 */
@@ -588,13 +603,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = MatchState()
     }
 
-    /** 系统返回键/手势：比赛详情回来源列表，球员卡回花名册，花名册回球队列表；顶层交给系统退出 */
+    /** 系统返回键/手势：前瞻回来源页，比赛详情回来源列表，球员卡回花名册，花名册回球队列表；顶层交给系统退出 */
     fun onBack() {
         when {
+            _screen.value == SCREEN_PREVIEW -> closePreview()
             _screen.value == SCREEN_MATCH -> backToPicker()
             _screen.value == SCREEN_PLAYER -> closePlayer()
             _screen.value == SCREEN_TEAMS && _selectedTeam.value != null -> backToTeamList()
         }
+    }
+
+    /**
+     * 打开赛前前瞻版面（新一层页面）：记录来源页用于返回，清空上一场数据后加载。
+     * 从今日/历史列表或比赛详情的数据统计页都可进入。
+     */
+    fun openPreview(game: ScheduleGame) {
+        previewDetailJob?.cancel()
+        if (_screen.value != SCREEN_PREVIEW) previewFromScreen = _screen.value
+        previewGame = game
+        _screen.value = SCREEN_PREVIEW
+        _previewInsight.value = null
+        _previewError.value = null
+        _previewLoading.value = true
+        Log.d("CBA_PREVIEW", "open scheduleId=${game.scheduleId} ${game.home} vs ${game.away} from=$previewFromScreen")
+        previewDetailJob = viewModelScope.launch {
+            try {
+                val day = game.time.take(10)
+                val article = _previews.value[game.scheduleId]
+                    ?: runCatching { repo.findPreview(game.home, game.away, day) }.getOrNull()?.also { p ->
+                        _previews.value = _previews.value + (game.scheduleId to p)
+                    }
+                val insight = repo.previewInsight(game, article)
+                _previewInsight.value = insight
+                _previewError.value = null
+                Log.d("CBA_PREVIEW", "loaded scheduleId=${game.scheduleId} article=${article != null} " +
+                    "season=${insight.seasonCompare.size} last5=${insight.last5Compare.size} " +
+                    "stars=${insight.homeStars.size}/${insight.awayStars.size} " +
+                    "last=${insight.homeLastGame != null}/${insight.awayLastGame != null} " +
+                    "absent=${insight.homeAbsent.size}/${insight.awayAbsent.size} ms=${insight.milestones.size}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CBA_PREVIEW", "load failed: ${e.message}")
+                _previewError.value = e.message ?: "赛前前瞻加载失败"
+            } finally {
+                _previewLoading.value = false
+            }
+        }
+    }
+
+    /** 按 scheduleId 打开前瞻（比赛详情统计页用：取当前比赛或列表里的赛程信息） */
+    fun openPreviewById(scheduleId: Long) {
+        val g = currentGame?.takeIf { it.scheduleId == scheduleId }
+            ?: _schedules.value.firstOrNull { it.scheduleId == scheduleId }
+            ?: historyGameOf(scheduleId)
+            ?: return
+        openPreview(g)
+    }
+
+    private fun historyGameOf(scheduleId: Long): ScheduleGame? =
+        _historyGames.value.firstOrNull { it.scheduleId == scheduleId }
+
+    /** 前瞻加载失败后重试 */
+    fun reloadPreview() {
+        previewGame?.let { openPreview(it) }
+    }
+
+    /** 关闭前瞻页，回到进入前的页面（与页面左上角返回、系统返回手势共用） */
+    fun closePreview() {
+        previewDetailJob?.cancel()
+        previewDetailJob = null
+        _previewLoading.value = false
+        _previewInsight.value = null
+        _previewError.value = null
+        _screen.value = previewFromScreen
     }
 
     /** 先拿当日赛程（选比赛用）；同时启动首页自动刷新，解决列表状态/比分不动 */
@@ -689,6 +771,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         } else loadTeams()
                     }
                     SCREEN_MATCH -> currentGame?.let { loadMatch(it, keepSession = true) }
+                    SCREEN_PREVIEW -> reloadPreview()
                 }
             } finally {
                 delay(600) // 让刷新指示器可见一下，避免一闪而过
@@ -983,6 +1066,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pollJob?.cancel()
         schedulePollJob?.cancel()
         previewJob?.cancel()
+        previewDetailJob?.cancel()
         super.onCleared()
     }
 }
