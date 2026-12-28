@@ -24,6 +24,8 @@ data class BeitaiMatch(
     val status: Int,
     val homeScore: Int,
     val awayScore: Int,
+    /** 赛事类型：1=常规赛（默认），3=季前赛/杯赛。前瞻统计只按常规赛口径 */
+    val scheduleTypeId: Int = 1,
 )
 
 /**
@@ -49,6 +51,7 @@ object BeitaiParser {
             status = o.optInt("Status"),
             homeScore = scoreOrZero("HomeTeamScore"),
             awayScore = scoreOrZero("VisitingTeamScore"),
+            scheduleTypeId = if (o.isNull("ScheduleTypeID")) 1 else o.optInt("ScheduleTypeID", 1),
         )
     }
 

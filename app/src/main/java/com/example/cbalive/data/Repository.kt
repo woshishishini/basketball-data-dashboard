@@ -607,12 +607,12 @@ class Repository {
         return a == b || a.contains(b) || b.contains(a)
     }
 
-    /** 某队在 [before] 之前最近 [limit] 场已结束比赛（时间倒序） */
+    /** 某队在 [before] 之前最近 [limit] 场已结束比赛（时间倒序；只算常规赛，季前赛/杯赛不算） */
     private fun prevFinished(
         all: List<BeitaiMatch>, team: String, before: String, sid: Long, limit: Int
     ): List<BeitaiMatch> =
         all.filter {
-            it.scheduleId != sid && (it.home == team || it.away == team) &&
+            it.scheduleId != sid && it.scheduleTypeId == 1 && (it.home == team || it.away == team) &&
                 it.time.isNotBlank() && it.time < before && BeitaiParser.normalizeStatus(it) == 4
         }.sortedByDescending { it.time }.take(limit)
 
@@ -695,11 +695,51 @@ class Repository {
         val homeAbsent = PreviewParser.findAbsent(xmlInfo?.home, loadedRows(game.home, homePrev))
         val awayAbsent = PreviewParser.findAbsent(xmlInfo?.away, loadedRows(game.away, awayPrev))
 
+        // 本赛季已结束的交手（按赛程逐场统计，主队视角，时间正序）
+        // 注意：prematch XML 的 SeasonHomeWins/SeasonHomeLoss 实测不可靠（已交手仍为 0/0），不用
+        val seasonStart = xmlInfo?.seasonLabel?.substringBefore("-")?.toIntOrNull()?.let { "$it-07-01" }.orEmpty()
+        val seasonMeetings = all.filter { m ->
+            m.scheduleId != sid && m.scheduleTypeId == 1 && BeitaiParser.normalizeStatus(m) == 4 &&
+                m.time.isNotBlank() && m.time < before &&
+                (seasonStart.isBlank() || m.time >= seasonStart) &&
+                ((sameTeamName(m.home, game.home) && sameTeamName(m.away, game.away)) ||
+                    (sameTeamName(m.home, game.away) && sameTeamName(m.away, game.home)))
+        }.sortedBy { it.time }.map { m ->
+            val homeIsHome = sameTeamName(m.home, game.home)
+            PreviewH2HGame(
+                date = m.time.drop(5).take(5),
+                isHome = homeIsHome,
+                opponent = if (homeIsHome) m.away else m.home,
+                scoreFor = if (homeIsHome) m.homeScore else m.awayScore,
+                scoreAgainst = if (homeIsHome) m.awayScore else m.homeScore,
+            )
+        }
+
+        // 连胜/连败：本场之前同赛季最近连续同结果的场次（纯赛程数据，不需要 summary）
+        fun winOf(m: BeitaiMatch, team: String) =
+            if (m.home == team) m.homeScore > m.awayScore else m.awayScore > m.homeScore
+        fun streakText(team: String): String {
+            val results = all.filter {
+                (it.home == team || it.away == team) && it.scheduleTypeId == 1 &&
+                    BeitaiParser.normalizeStatus(it) == 4 &&
+                    it.time.isNotBlank() && it.time < before &&
+                    (seasonStart.isBlank() || it.time >= seasonStart)
+            }.sortedByDescending { it.time }
+            val first = results.firstOrNull() ?: return ""
+            val isWin = winOf(first, team)
+            var n = 0
+            for (m in results) { if (winOf(m, team) == isWin) n++ else break }
+            return if (isWin) "$n 连胜" else "$n 连败"
+        }
+
         PreviewParser.build(
             game = game, article = article, xml = xmlInfo, art = artInfo,
             homeLast = homeLast, awayLast = awayLast,
             homeAbsent = homeAbsent, awayAbsent = awayAbsent,
             homeLogo = logoOf(game.home), awayLogo = logoOf(game.away),
+            h2hSeasonGames = seasonMeetings,
+            homeStreak = streakText(game.home),
+            awayStreak = streakText(game.away),
         )
     }
 

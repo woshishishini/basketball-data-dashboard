@@ -6,6 +6,7 @@ import com.example.cbalive.data.PreviewAbsent
 import com.example.cbalive.data.PreviewBlock
 import com.example.cbalive.data.PreviewCompareRow
 import com.example.cbalive.data.PreviewH2H
+import com.example.cbalive.data.PreviewH2HGame
 import com.example.cbalive.data.PreviewInsight
 import com.example.cbalive.data.PreviewLastGame
 import com.example.cbalive.data.PreviewMilestone
@@ -50,6 +51,7 @@ object PreviewParser {
         val last5Compare: List<PreviewCompareRow> = emptyList(),
         val h2hTotal: PreviewH2H? = null,
         val h2hLastSeason: PreviewH2H? = null,
+        val h2hSeason: PreviewH2H? = null,
         val homeStars: List<PreviewStar> = emptyList(),
         val awayStars: List<PreviewStar> = emptyList(),
         val milestones: List<PreviewMilestone> = emptyList(),
@@ -228,8 +230,11 @@ object PreviewParser {
         // 历史交锋文字
         val totalRe = Regex("一共交手\\s*(\\d+)\\s*次[，,]\\s*[^，。]*?(\\d+)\\s*胜\\s*(\\d+)\\s*负")
         val lastRe = Regex("上赛季[^，。]*?交手\\s*(\\d+)\\s*次[，,]\\s*[^，。]*?(\\d+)\\s*胜\\s*(\\d+)\\s*负")
+        // 本赛季已交手的情况（文章原文；赛程缺失时的兜底）
+        val seasonRe = Regex("本赛季[^，。]{0,8}?交手\\s*(\\d+)\\s*次[，,]\\s*[^，。]*?(\\d+)\\s*胜\\s*(\\d+)\\s*负")
         var h2hTotal: PreviewH2H? = null
         var h2hLast: PreviewH2H? = null
+        var h2hSeason: PreviewH2H? = null
         for (t in paras) {
             val mt = totalRe.find(t)
             if (mt != null && h2hTotal == null) {
@@ -244,6 +249,13 @@ object PreviewParser {
                 val w = ml.groupValues[2].toIntOrNull() ?: 0
                 val l = ml.groupValues[3].toIntOrNull() ?: 0
                 h2hLast = PreviewH2H("上赛季", "共 $n 次", w, l, n)
+            }
+            val mseason = seasonRe.find(t)
+            if (mseason != null && h2hSeason == null) {
+                val n = mseason.groupValues[1].toIntOrNull() ?: 0
+                val w = mseason.groupValues[2].toIntOrNull() ?: 0
+                val l = mseason.groupValues[3].toIntOrNull() ?: 0
+                h2hSeason = PreviewH2H("本赛季", "共 $n 次", w, l, n)
             }
         }
 
@@ -297,6 +309,7 @@ object PreviewParser {
             last5Compare = last5Table?.let { rowsOf(it) }.orEmpty(),
             h2hTotal = h2hTotal,
             h2hLastSeason = h2hLast,
+            h2hSeason = h2hSeason,
             homeStars = homeStars,
             awayStars = awayStars,
             milestones = milestones,
@@ -382,6 +395,9 @@ object PreviewParser {
         awayAbsent: List<PreviewAbsent>,
         homeLogo: String,
         awayLogo: String,
+        h2hSeasonGames: List<PreviewH2HGame> = emptyList(),
+        homeStreak: String = "",
+        awayStreak: String = "",
     ): PreviewInsight {
         val home = game.home.ifBlank { xml?.home?.flag.orEmpty() }
         val away = game.away.ifBlank { xml?.away?.flag.orEmpty() }
@@ -397,6 +413,14 @@ object PreviewParser {
         val h2hTotal = art?.h2hTotal ?: xml?.let {
             val w = it.h2hHomeWins; val l = it.h2hHomeLosses
             if (w + l > 0) PreviewH2H("历史总计", "共 ${w + l} 次", w, l) else null
+        }
+        // 本赛季交手：优先用赛程里已结束的逐场结果统计；没有时用文章原文兜底
+        val h2hSeason: PreviewH2H? = if (h2hSeasonGames.isNotEmpty()) {
+            val w = h2hSeasonGames.count { it.win }
+            val l = h2hSeasonGames.size - w
+            PreviewH2H("本赛季", "共 ${h2hSeasonGames.size} 次", w, l)
+        } else {
+            art?.h2hSeason
         }
         val seasonCompare: List<PreviewCompareRow> = art?.seasonCompare?.takeIf { it.isNotEmpty() }
             ?: xml?.let { x ->
@@ -427,6 +451,8 @@ object PreviewParser {
             phase = xml?.phase.orEmpty().ifBlank { "常规赛" },
             roundCn = roundCn,
             roundNo = roundNo,
+            homeStreak = homeStreak,
+            awayStreak = awayStreak,
             dateShort = dateShort,
             dateLong = xml?.dateLong.orEmpty(),
             timeText = if (kickoff.isNotBlank()) "$kickoff 开赛" else "",
@@ -440,6 +466,8 @@ object PreviewParser {
             seasonGames = xml?.home?.played ?: 0,
             h2hTotal = h2hTotal,
             h2hLastSeason = art?.h2hLastSeason,
+            h2hSeason = h2hSeason,
+            h2hSeasonGames = h2hSeasonGames,
             seasonCompare = seasonCompare,
             last5Compare = art?.last5Compare.orEmpty(),
             last5Note = last5Note,

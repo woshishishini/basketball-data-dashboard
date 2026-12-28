@@ -226,8 +226,12 @@ data class PreviewInsight(
     val awayWins: Int = 0,
     val awayLosses: Int = 0,
     val seasonGames: Int = 0,
+    val homeStreak: String = "",        // "4 连胜" / "2 连败"，空=无已结束比赛
+    val awayStreak: String = "",
     val h2hTotal: PreviewH2H? = null,
     val h2hLastSeason: PreviewH2H? = null,
+    val h2hSeason: PreviewH2H? = null,               // 本赛季已结束的交手汇总（主队视角）
+    val h2hSeasonGames: List<PreviewH2HGame> = emptyList(), // 本赛季逐场交手记录（时间正序）
     val seasonCompare: List<PreviewCompareRow> = emptyList(),
     val last5Compare: List<PreviewCompareRow> = emptyList(),
     val last5Note: String = "",
@@ -250,6 +254,18 @@ data class PreviewH2H(
     val homeLosses: Int,
     val total: Int = homeWins + homeLosses,
 )
+
+/** 本赛季一次交手（胜负/比分均为前瞻主队视角；isHome=该场主队是否主场） */
+data class PreviewH2HGame(
+    val date: String,            // 10-09
+    val isHome: Boolean,
+    val opponent: String,
+    val scoreFor: Int,
+    val scoreAgainst: Int,
+) {
+    val win: Boolean get() = scoreFor > scoreAgainst
+    val margin: Int get() = kotlin.math.abs(scoreFor - scoreAgainst)
+}
 
 /** 对比行：主队值 | 指标 | 客队值（"13胜 5负" / "91.3" / "46.9%"） */
 data class PreviewCompareRow(val label: String, val home: String, val away: String)

@@ -12,6 +12,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.cbalive.ui.CbaApp
+import com.example.cbalive.ui.CbaLightColors
+import com.example.cbalive.ui.CbaShapes
 import com.example.cbalive.ui.MainViewModel
 import kotlinx.coroutines.launch
 
@@ -36,7 +38,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = CbaLightColors, shapes = CbaShapes) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     CbaApp(vm)
                 }

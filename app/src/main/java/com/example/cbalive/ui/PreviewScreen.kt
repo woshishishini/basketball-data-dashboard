@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -33,6 +34,7 @@ import coil.compose.AsyncImage
 import com.example.cbalive.data.PreviewAbsent
 import com.example.cbalive.data.PreviewCompareRow
 import com.example.cbalive.data.PreviewH2H
+import com.example.cbalive.data.PreviewH2HGame
 import com.example.cbalive.data.PreviewInsight
 import com.example.cbalive.data.PreviewLastGame
 import com.example.cbalive.data.PreviewLastPlayer
@@ -43,19 +45,6 @@ import kotlin.math.abs
 import kotlin.math.max
 
 // 赛前前瞻版面配色（浅色，与 App 整体浅色主题一致）
-private val PvBg = Color(0xFFF4F1F8)
-private val PvCardBg = Color(0xFFFFFFFF)
-private val PvText = Color(0xFF1B1B1F)
-private val PvSub = Color(0xFF565563)
-private val PvMuted = Color(0xFF8B8A99)
-private val PvLine = Color(0xFFE8E5EF)
-private val PvTrack = Color(0xFFEFEDF4)
-private val PvPrimary = Color(0xFF6750A4)
-private val PvWin = Color(0xFF0E7A46)
-private val PvLose = Color(0xFF9A5A00)
-private val PvWarn = Color(0xFFB26A00)
-private val PvHomeFallback = Color(0xFFC62828)
-private val PvAwayFallback = Color(0xFF1565C0)
 
 /** 球队主色（保证浅底可读、主客可区分）；未收录的球队用主红客蓝兜底 */
 private val PvTeamColors = mapOf(
@@ -82,10 +71,10 @@ private val PvTeamColors = mapOf(
 )
 
 private fun pvColors(home: String, away: String): Pair<Color, Color> {
-    val h = PvTeamColors[home] ?: PvHomeFallback
-    var a = PvTeamColors[away] ?: PvAwayFallback
+    val h = PvTeamColors[home] ?: AppHomeFallback
+    var a = PvTeamColors[away] ?: AppAwayFallback
     val dist = abs(h.red - a.red) + abs(h.green - a.green) + abs(h.blue - a.blue)
-    if (dist < 0.45f) a = if (h.blue > h.red) PvHomeFallback else PvAwayFallback
+    if (dist < 0.45f) a = if (h.blue > h.red) AppHomeFallback else AppAwayFallback
     return h to a
 }
 
@@ -97,7 +86,7 @@ fun PreviewInsightScreen(vm: MainViewModel) {
     val insight by vm.previewInsight.collectAsState()
     val loading by vm.previewLoading.collectAsState()
     val error by vm.previewError.collectAsState()
-    Box(Modifier.fillMaxSize().background(PvBg)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val data = insight
         when {
             data != null -> PreviewContent(data)
@@ -105,18 +94,18 @@ fun PreviewInsightScreen(vm: MainViewModel) {
                 Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator(color = PvPrimary)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(10.dp))
-                Text("正在整理赛前数据…", fontSize = 12.sp, color = PvMuted)
+                Text("正在整理赛前数据…", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
             }
             else -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("赛前前瞻加载失败", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PvText)
+                Text("赛前前瞻加载失败", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 if (!error.isNullOrBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(error ?: "", fontSize = 12.sp, color = PvMuted, textAlign = TextAlign.Center)
+                    Text(error ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = { vm.reloadPreview() }) { Text("重试") }
@@ -144,6 +133,14 @@ private fun PreviewContent(d: PreviewInsight) {
                 d.h2hLastSeason?.let {
                     PvDivider()
                     H2HRow("上赛季", it, homeC, awayC)
+                }
+                PvDivider()
+                val seasonH2H = d.h2hSeason
+                if (seasonH2H != null) {
+                    H2HRow("本赛季", seasonH2H, homeC, awayC)
+                    if (d.h2hSeasonGames.isNotEmpty()) SeasonMeetings(d.h2hSeasonGames, homeC, awayC)
+                } else {
+                    SeasonNoMeeting()
                 }
             }
         }
@@ -177,7 +174,7 @@ private fun PreviewContent(d: PreviewInsight) {
             PvCard {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 10.dp)) {
                     StarColumn(d.homeTeam, d.homeStars, homeC, Modifier.weight(1f).padding(end = 10.dp))
-                    Box(Modifier.fillMaxHeight().width(1.dp).background(PvLine))
+                    Box(Modifier.fillMaxHeight().width(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     StarColumn(d.awayTeam, d.awayStars, awayC, Modifier.weight(1f).padding(start = 12.dp))
                 }
             }
@@ -186,7 +183,7 @@ private fun PreviewContent(d: PreviewInsight) {
         // 5. 上一场表现 · 重点球员
         if (d.homeLastGame != null || d.awayLastGame != null) {
             PvSectionTitle("上一场表现 · 重点球员", "每队 3 人")
-            PvCard(border = BorderStroke(1.5.dp, PvPrimary.copy(alpha = 0.42f))) {
+            PvCard(border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))) {
                 var first = true
                 d.homeLastGame?.let { g ->
                     if (!first) PvDivider()
@@ -209,14 +206,14 @@ private fun PreviewContent(d: PreviewInsight) {
         if (absentGroups.isNotEmpty()) {
             val streak = absentGroups.maxOf { g -> g.third.maxOf { it.streak } }
             PvSectionTitle("近期缺阵", "近 $streak 场未出场 · 赛季场均 ≥15 分钟")
-            PvCard(border = BorderStroke(1.5.dp, PvWarn.copy(alpha = 0.38f))) {
+            PvCard(border = BorderStroke(1.5.dp, AppWarn.copy(alpha = 0.38f))) {
                 absentGroups.forEachIndexed { idx, g ->
                     if (idx > 0) PvDivider()
                     AbsenceBlock(g.first, g.third, g.second)
                 }
                 Text(
                     "依据最近出场记录推断（0 出场），可能是伤病、轮休或注册原因，以球队官方为准",
-                    fontSize = 10.sp, color = PvMuted, lineHeight = 14.sp,
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.outline, lineHeight = 14.sp,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
                 )
             }
@@ -264,7 +261,7 @@ private fun HeroCard(d: PreviewInsight, homeC: Color, awayC: Color) {
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            HeroTeam(d.homeTeam, d.homeLogo, d.homeRank, d.homeWins, d.homeLosses, Modifier.weight(1f))
+            HeroTeam(d.homeTeam, d.homeLogo, d.homeRank, d.homeWins, d.homeLosses, d.homeStreak, Modifier.weight(1f))
             Column(Modifier.width(64.dp).padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     "VS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
@@ -273,7 +270,7 @@ private fun HeroCard(d: PreviewInsight, homeC: Color, awayC: Color) {
                 Spacer(Modifier.height(5.dp))
                 Text(d.dateShort, fontSize = 11.sp, color = Color.White.copy(alpha = 0.7f))
             }
-            HeroTeam(d.awayTeam, d.awayLogo, d.awayRank, d.awayWins, d.awayLosses, Modifier.weight(1f))
+            HeroTeam(d.awayTeam, d.awayLogo, d.awayRank, d.awayWins, d.awayLosses, d.awayStreak, Modifier.weight(1f))
         }
         Spacer(Modifier.height(12.dp))
         HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
@@ -297,7 +294,10 @@ private fun HeroCard(d: PreviewInsight, homeC: Color, awayC: Color) {
 }
 
 @Composable
-private fun HeroTeam(name: String, logo: String, rank: Int, wins: Int, losses: Int, modifier: Modifier = Modifier) {
+private fun HeroTeam(
+    name: String, logo: String, rank: Int, wins: Int, losses: Int,
+    streak: String = "", modifier: Modifier = Modifier,
+) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(58.dp).clip(CircleShape)
@@ -327,24 +327,34 @@ private fun HeroTeam(name: String, logo: String, rank: Int, wins: Int, losses: I
         if (meta.isNotBlank()) {
             Text(meta, fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f), maxLines = 1)
         }
+        if (streak.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .padding(horizontal = 9.dp, vertical = 2.5.dp)
+            ) {
+                Text(streak, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
     }
 }
 
 // ---------------- 通用容器 ----------------
 
 @Composable
-private fun PvSectionTitle(title: String, note: String = "", barColor: Color = PvPrimary) {
+private fun PvSectionTitle(title: String, note: String = "", barColor: Color = MaterialTheme.colorScheme.primary) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 3.dp, height = 14.dp).clip(RoundedCornerShape(2.dp)).background(barColor))
         Spacer(Modifier.width(7.dp))
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PvText, letterSpacing = 0.3.sp)
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, letterSpacing = 0.3.sp)
         if (note.isNotBlank()) {
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            Text(note, fontSize = 11.sp, color = PvMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(note, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -353,10 +363,10 @@ private fun PvSectionTitle(title: String, note: String = "", barColor: Color = P
 private fun PvCard(border: BorderStroke? = null, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = PvCardBg,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = border,
-        shadowElevation = 1.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), content = content)
     }
@@ -364,7 +374,7 @@ private fun PvCard(border: BorderStroke? = null, content: @Composable ColumnScop
 
 @Composable
 private fun PvDivider() {
-    HorizontalDivider(thickness = 0.8.dp, color = PvLine)
+    HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 // ---------------- 历史交锋 ----------------
@@ -373,9 +383,9 @@ private fun PvDivider() {
 private fun H2HRow(label: String, h: PreviewH2H, homeC: Color, awayC: Color) {
     Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(84.dp)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PvText)
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(2.dp))
-            Text(h.note, fontSize = 10.5.sp, color = PvMuted)
+            Text(h.note, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline)
         }
         Row(
             Modifier.weight(1f),
@@ -384,14 +394,64 @@ private fun H2HRow(label: String, h: PreviewH2H, homeC: Color, awayC: Color) {
         ) {
             Text("${h.homeWins}", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = homeC)
             Spacer(Modifier.width(2.dp))
-            Text("胜", fontSize = 11.sp, color = PvMuted)
+            Text("胜", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
             Box(
                 Modifier.padding(horizontal = 6.dp).size(width = 16.dp, height = 1.5.dp)
                     .background(Color(0xFFD5D1E0))
             )
             Text("${h.homeLosses}", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = awayC)
             Spacer(Modifier.width(2.dp))
-            Text("负", fontSize = 11.sp, color = PvMuted)
+            Text("负", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+        }
+    }
+}
+
+/** 本赛季尚未交手 */
+@Composable
+private fun SeasonNoMeeting() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("本赛季", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(84.dp))
+        Text(
+            "常规赛尚未交手 · 本场为赛季首次对决", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.outline,
+            textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 本赛季逐场交手记录（主队视角：比分在前，胜负胶囊在右） */
+@Composable
+private fun SeasonMeetings(games: List<PreviewH2HGame>, homeC: Color, awayC: Color) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 11.dp)
+            .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 10.dp, vertical = 1.dp)
+    ) {
+        games.forEachIndexed { i, g ->
+            if (i > 0) PvDivider()
+            Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${g.date} ${if (g.isHome) "主场" else "客场"}",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(84.dp), maxLines = 1,
+                )
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = if (g.win) homeC else awayC)) {
+                            append("${g.scoreFor}-${g.scoreAgainst}")
+                        }
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append("  ${g.opponent}") }
+                    },
+                    fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                val rc = if (g.win) AppWin else AppLose
+                Box(
+                    Modifier.clip(RoundedCornerShape(4.dp)).background(rc.copy(alpha = 0.10f))
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                ) {
+                    Text(if (g.win) "胜" else "负", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = rc)
+                }
+            }
         }
     }
 }
@@ -434,17 +494,17 @@ private fun CompareRowView(row: PreviewCompareRow, homeC: Color, awayC: Color) {
                 row.home, modifier = Modifier.width(82.dp), textAlign = TextAlign.End,
                 fontSize = if (homeLead) 16.sp else 15.sp,
                 fontWeight = if (homeLead) FontWeight.ExtraBold else FontWeight.SemiBold,
-                color = if (homeLead) homeC else PvSub, maxLines = 1,
+                color = if (homeLead) homeC else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
             )
             Text(
                 row.label, modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
-                fontSize = 12.sp, color = PvMuted, maxLines = 1,
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1,
             )
             Text(
                 row.away, modifier = Modifier.width(82.dp), textAlign = TextAlign.Start,
                 fontSize = if (awayLead) 16.sp else 15.sp,
                 fontWeight = if (awayLead) FontWeight.ExtraBold else FontWeight.SemiBold,
-                color = if (awayLead) awayC else PvSub, maxLines = 1,
+                color = if (awayLead) awayC else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -458,7 +518,7 @@ private fun CompareRowView(row: PreviewCompareRow, homeC: Color, awayC: Color) {
 
 @Composable
 private fun TrackBar(fraction: Float, color: Color, alpha: Float, alignEnd: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(PvTrack)) {
+    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (fraction > 0f) {
             Box(
                 Modifier.align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
@@ -479,34 +539,34 @@ private fun StarColumn(team: String, stars: List<PreviewStar>, color: Color, mod
             Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(color))
             Spacer(Modifier.width(5.dp))
             Text(
-                team, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PvText,
+                team, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
         }
         Spacer(Modifier.height(2.dp))
         if (stars.isEmpty()) {
-            Text("暂无数据", fontSize = 11.sp, color = PvMuted, modifier = Modifier.padding(vertical = 8.dp))
+            Text("暂无数据", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 8.dp))
         }
         stars.forEachIndexed { i, p ->
             if (i > 0) PvDivider()
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        p.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PvText,
+                        p.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("${p.games} 场 · ${p.minutes} 分钟", fontSize = 10.sp, color = PvMuted, maxLines = 1)
+                    Text("${p.games} 场 · ${p.minutes} 分钟", fontSize = 10.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PvText)) {
+                        withStyle(SpanStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
                             append(p.points)
                         }
                         append(" 分 · ${p.rebounds} 板 · ${p.assists} 助")
                     },
-                    fontSize = 11.5.sp, color = PvSub, maxLines = 1,
+                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
             }
         }
@@ -521,21 +581,21 @@ private fun LastGameBlock(g: PreviewLastGame, color: Color) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(6.dp))
-            Text(g.team, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PvText, maxLines = 1)
+            Text(g.team, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
             Spacer(Modifier.width(6.dp))
             Text(
                 buildAnnotatedString {
                     append("${g.date} ${if (g.isAway) "客场" else "主场"} ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = PvText)) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
                         append("${g.scoreFor}-${g.scoreAgainst}")
                     }
                     append(" ${g.opponent}")
                 },
-                fontSize = 11.sp, color = PvMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End, modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
-            val rc = if (g.win) PvWin else PvLose
+            val rc = if (g.win) AppWin else AppLose
             Box(
                 Modifier.clip(RoundedCornerShape(4.dp)).background(rc.copy(alpha = 0.10f))
                     .padding(horizontal = 5.dp, vertical = 1.5.dp)
@@ -552,7 +612,7 @@ private fun LastGameBlock(g: PreviewLastGame, color: Color) {
             (if (g.win) (if (g.margin <= 5) "险胜" else "取胜") else "不敌") +
             "，全队 ${g.scoreFor} 分"
         Text(
-            foot, fontSize = 10.5.sp, color = PvMuted,
+            foot, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 6.dp),
         )
     }
@@ -574,20 +634,20 @@ private fun LastPlayerRow(p: PreviewLastPlayer, color: Color) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    p.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PvText,
+                    p.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(p.minutes.ifBlank { "—" }, fontSize = 10.5.sp, color = PvMuted)
+                Text(p.minutes.ifBlank { "—" }, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline)
             }
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = PvText)) {
+                        withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)) {
                             append(p.points.toString())
                         }
-                        withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PvText)) {
+                        withStyle(SpanStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
                             append(" 分")
                         }
                     },
@@ -595,11 +655,11 @@ private fun LastPlayerRow(p: PreviewLastPlayer, color: Color) {
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    otherStats(p), fontSize = 11.sp, color = PvSub,
+                    otherStats(p), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("投篮 ${p.fgMade}/${p.fgAttempt}", fontSize = 10.5.sp, color = PvMuted, maxLines = 1)
+                Text("投篮 ${p.fgMade}/${p.fgAttempt}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
             }
         }
     }
@@ -622,9 +682,9 @@ private fun AbsenceBlock(team: String, list: List<PreviewAbsent>, color: Color) 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(6.dp))
-            Text(team, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PvText)
+            Text(team, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.weight(1f))
-            Text("${list.size} 人", fontSize = 11.sp, color = PvMuted)
+            Text("${list.size} 人", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
         }
         Spacer(Modifier.height(4.dp))
         list.forEachIndexed { i, p ->
@@ -634,26 +694,26 @@ private fun AbsenceBlock(team: String, list: List<PreviewAbsent>, color: Color) 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(PvWarn.copy(alpha = 0.12f)),
+                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(AppWarn.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(p.number.ifBlank { "-" }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = PvLose)
+                    Text(p.number.ifBlank { "-" }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = AppLose)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(p.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PvText)
+                    Text(p.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(2.dp))
                     Text(
                         "赛季 ${p.games} 场 · ${fmt1(p.minutesAvg)} 分钟 · ${fmt1(p.pointsAvg)} 分 ${fmt1(p.reboundsAvg)} 板 ${fmt1(p.assistsAvg)} 助",
-                        fontSize = 10.5.sp, color = PvSub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier.clip(RoundedCornerShape(5.dp)).background(PvWarn.copy(alpha = 0.10f))
+                    Modifier.clip(RoundedCornerShape(5.dp)).background(AppWarn.copy(alpha = 0.10f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text("近 ${p.streak} 场未出场", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = PvLose, maxLines = 1)
+                    Text("近 ${p.streak} 场未出场", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = AppLose, maxLines = 1)
                 }
             }
         }
@@ -670,26 +730,26 @@ private fun MilestoneRow(m: PreviewMilestone) {
     ) {
         Text(
             m.who, modifier = Modifier.width(56.dp), fontSize = 12.sp,
-            fontWeight = FontWeight.Bold, color = PvText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
             buildAnnotatedString {
                 append("生涯 ")
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = PvText)) { append("${m.stat} ${m.value}") }
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) { append("${m.stat} ${m.value}") }
                 append(" · 历史第 ")
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = PvText)) { append(m.rank.toString()) }
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) { append(m.rank.toString()) }
                 append(" 位")
                 if (m.tied) append("（并列）")
             },
-            modifier = Modifier.weight(1f), fontSize = 11.5.sp, color = PvSub, lineHeight = 17.sp,
+            modifier = Modifier.weight(1f), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 17.sp,
         )
         if (m.gap.isNotBlank()) {
             Spacer(Modifier.width(6.dp))
             Box(
-                Modifier.clip(RoundedCornerShape(5.dp)).background(PvPrimary.copy(alpha = 0.10f))
+                Modifier.clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                Text(m.gap, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = PvPrimary, maxLines = 1)
+                Text(m.gap, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
             }
         }
     }

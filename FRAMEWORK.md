@@ -1,6 +1,6 @@
 # Basketball Data Dashboard · 当前框架总览
 
-> 以本机工作区（基于远端 `fc80abd9` 0.4.2 叠加未发布的 0.5.0 前瞻改版）为准整理（2026-12-28）。
+> 以本机工作区（基于 0.5.4，线上已发布 v0.5.0(7)）为准整理（2026-12-28）。
 > `DESIGN.md` 是按时间累加的变更流水账；本文只描述**现在**的架构，用于接手和改版。
 
 ---
@@ -13,7 +13,7 @@
 |---|---|
 | 包名 | `com.example.cbalive` |
 | 编译 / 最低 | compileSdk 36 / minSdk 26 / targetSdk 36 / Java 17 |
-| 当前版本 | `versionCode = 7`，`versionName = 0.5.0`（本地待发；线上仍为 `v0.4.2(6)`） |
+| 当前版本 | `versionCode = 11`，`versionName = 0.5.4`（线上最新 `v0.5.0(7)`；0.5.4 本地待发） |
 | UI | Jetpack Compose（Compose BOM 2024.09.03、Material3 + Material pullrefresh） |
 | 架构 | 单 Activity + 单 ViewModel + StateFlow 单向数据流 |
 | 网络 | OkHttp 4.12（官网 AES 解密 / 贝泰明文 JSON） |
@@ -43,12 +43,13 @@ flowchart TD
 | `MainActivity.kt` | 单 Activity；`repeatOnLifecycle(STARTED)` 跟随 `keepScreenOn` 增删 `FLAG_KEEP_SCREEN_ON`；`onResume` 调 `vm.onResumeRefresh()` |
 | `ui/MainViewModel.kt` | 唯一状态中心。约 30 个 `MutableStateFlow`、页面状态机、默认 1 秒比赛轮询（设置可调）、首页赛程自刷、下拉/回前台刷新、导航与返回、排序/筛选 |
 | `ui/CbaApp.kt` | 主页面树 Compose UI：顶栏（前瞻页独立顶栏）、可滚动设置弹窗、底部导航、今日/历史/球队/球员/比赛五个页面、统计页各卡片、下拉刷新 |
-| `ui/PreviewScreen.kt` | **赛前前瞻整页**（`SCREEN_PREVIEW`）：渐变对阵头图、历史交锋、双向对比条（赛季场均 / 近五次交锋）、核心球员双列、上一场重点球员（虚线高亮卡）、近期缺阵（橙虚线卡）、里程碑 |
+| `ui/Design.kt` | **统一设计语言**：`CbaLightColors/CbaShapes`（M3 扁平 tonal 风）、`AppCard`（浅色容器零阴影 14dp 圆角）、`SectionHeader`（色条标题）、`StatusPill`、`AppWin/AppLose/AppWarn`；前瞻页 `Pv*` 配色已全部并入本层（0.5.3） |
+| `ui/PreviewScreen.kt` | **赛前前瞻整页**（`SCREEN_PREVIEW`）：渐变对阵头图、历史交锋（历史总计 / 上赛季 / 本赛季 + 逐场交手记录）、双向对比条（赛季场均 / 近五次交锋）、核心球员双列、上一场重点球员（虚线高亮卡）、近期缺阵（橙虚线卡）、里程碑 |
 | `ui/UpdateDialog.kt` | 设置内的 `UpdateSection()`：打开设置自动检查、显示当前/最新版本号与是否更新、检查失败原因、下载进度与「镜像下载」 |
 | `data/Repository.kt` | 官网 + 贝泰全部 HTTP 接口、XML/HTML 解析、赛前前瞻结构化、球队/球员/排名/教练查询 |
 | `data/Crypto.kt` | 官网 AES-128-ECB/PKCS7 解密（key `uVayqL4ONKjFbVzQ`） |
 | `data/Models.kt` | 全部数据模型 + 页面常量 `SCREEN_*` + 排序/筛选枚举；含 `PreviewInsight` 等前瞻模型 |
-| `domain/PreviewParser.kt` | 前瞻解析与组装：贝泰 prematch XML（排名/场均/球员赛季数据/历史交锋）、前瞻文章 blocks（两张对比表/上赛季交锋/核心球员/里程碑）、近期缺阵推断（`findAbsent`） |
+| `domain/PreviewParser.kt` | 前瞻解析与组装：贝泰 prematch XML（排名/场均/球员赛季数据/历史交锋）、前瞻文章 blocks（两张对比表/上赛季/本赛季交锋/核心球员/里程碑）、本赛季交手统计、连胜/连败（**常规赛口径 `ScheduleTypeID==1`**，赛程逐场连续同结果，`homeStreak/awayStreak`）（`build` 优先用赛程逐场结果，文章兜底）、近期缺阵推断（`findAbsent`） |
 | `data/OfflineCache.kt` | Room `AppDatabase` / `CacheDao`：`logs`、`background` 两张表 |
 | `domain/BeitaiParser.kt` | 贝泰 `get_cba_matchs` / `summary` / `playbyplay` 解析：`OnCourt` 真值、投篮坐标、分节统计、状态归一 |
 | `domain/LogParser.kt` | 官网 `textualFormat` 中文播报 → `LogEntry` 结构化；JSON 序列化供 Room 缓存 |
@@ -93,7 +94,7 @@ SCREEN_PREVIEW（赛前前瞻整页）← 今日赛程卡片「赛前前瞻」/ 
 | 投篮坐标 / 分节统计 | `playbyplay` 的 `ShotCoordX/Y`；`summary` 的 `liveTeamQuarterStats`、`livePlayerQuarterStatH/V` | 无 | 官网模式自动隐藏这两张卡 |
 | 换人 / 犯规 / 暂停 / 跳球日志 | 直播中 `OnCourt` 连续快照差分（统计页）；日志仍由官网 `events` 全量补齐 | `schedule-eventses/filterPage?startNum=0`（Q1~Q7 并行 GET） | 贝泰公网 `playbyplay` 过滤了这些动作；已结束比赛一次性加载无快照序列，统计页回退官网 events |
 | 赛前背景 | `getroundschedule` XML 属性 / `prematch` XML | `background(sid)` + 门户前瞻 `findPreview()` | `BackgroundCard` / `MatchPreview` |
-| 赛前前瞻整页（`previewInsight`） | `prematch` XML（排名/场均/球员赛季数据/历史交锋总数/场馆）+ 近 3 场 `summary`（每队并发 3 次：上一场重点球员、近期缺阵） | 门户前瞻文章 `findPreview()`（两张对比表、上赛季交锋、核心球员、里程碑）+ `teams/teamList`（队徽）+ `team-color` 不进前瞻（用内置球队色表） | 仅打开前瞻页时加载一次；单场 6 个 summary 并发，失败项降级不挡其余区块 |
+| 赛前前瞻整页（`previewInsight`） | `prematch` XML（排名/场均/球员赛季数据/历史交锋总数/场馆）+ 近 3 场 `summary`（每队并发 3 次：上一场重点球员、近期缺阵） | 门户前瞻文章 `findPreview()`（两张对比表、上赛季/本赛季交锋、核心球员、里程碑）+ `get_cba_matchs` 筛本赛季已结束的同组对阵（逐场比分，主队视角）+ `teams/teamList`（队徽）+ `team-color` 不进前瞻（用内置球队色表） | 仅打开前瞻页时加载一次；单场 6 个 summary 并发，失败项降级不挡其余区块 |
 | 球队排名 / 花名册 / 教练 / 生涯数据 | — | `standings` / `roster` / `teams/id` / `playerSeasonStats` | 恒走官网，与数据源开关无关 |
 | 球衣主客色 | — | `baseInfo` 的 `hostColor` / `guestColor` | 缺省回退主红客蓝 |
 
@@ -142,7 +143,7 @@ SCREEN_PREVIEW（赛前前瞻整页）← 今日赛程卡片「赛前前瞻」/ 
   2. **实时数据轮询间隔**（1 / 2 / 3 / 5 / 10 秒，默认 1 秒，`poll_ms`；限幅 1000~10000ms，下一轮轮询起生效）
   3. **屏幕常亮（不息屏）**开关（`keep_screen_on`）
 - 设置弹窗底部是「版本与更新」区块（`UpdateSection`）：顶栏不再有更新图标；打开设置即静默检查一次，显示**当前版本**（`versionName (versionCode)`）与**最新版本**及「已是最新版本 / 发现新版本，是否更新？ / 检查失败（原因）」；有新版时提供「下载更新」与「镜像下载」，下载中显示百分比进度条；无新版或失败可点「检查更新」重试。检查失败不再误报「已是最新版本」。
-- 自动更新源：`UpdateConfig.kt` 指向 `woshishishini/basketball-data-dashboard`，`ENABLED = true`。（本地 0.5.0 尚未发布，线上仍 `v0.4.2(6)`）
+- 自动更新源：`UpdateConfig.kt` 指向 `woshishishini/basketball-data-dashboard`，`ENABLED = true`。（线上最新 `v0.5.0(7)`；本地 0.5.4 待发）
   - **检查顺序**：官方 `api.github.com/repos/.../releases/latest` → `gh-proxy.com` → `cdn.gh-proxy.com`；返回 `CheckResult.NewVersion / UpToDate / Failed(reason)`。真机实测手机直连官方 API 可能 HTTP 403，镜像回退可正常拿到版本。
   - **版本判定**：从 tag 括号解析 versionCode（格式 **`vX.Y.Z(versionCode)`**，括号数字必须等于 `versionCode`），只有高于 `BuildConfig.VERSION_CODE` 才提示更新。
   - **下载顺序**：官方 `browser_download_url` → `gh-proxy.com` → `ghproxy.net` → `cdn.gh-proxy.com`；拒绝小于 1MB 的响应，防镜像返回 HTML 假 200。「镜像下载」按钮跳过直连直接走镜像。
@@ -163,3 +164,4 @@ SCREEN_PREVIEW（赛前前瞻整页）← 今日赛程卡片「赛前前瞻」/ 
 7. **伤停无官方数据**：官网花名册 `isInjury` 全联盟恒 false、贝泰 `prematch/summary/playbyplay` 均无伤停字段、无独立端点。前瞻页「近期缺阵」是**出场记录推断**（赛季出场 ≥ 球队场次 60% 且场均 ≥15 分钟的轮换球员，最近 3 场全部 0 出场），不代表官方伤情（可能伤病/轮休/注册原因）；页面已标注意见。
 8. **前瞻文章依赖官网发布**：无文章的场次仍显示头图 + 赛季场均（XML）+ 核心球员（XML 兜底）+ 上一场表现 + 近期缺阵；上赛季交锋、近五次交锋、里程碑仅文章有，缺则隐藏。
 9. 前瞻页 `last5Compare` 的胜/负条按胜率、其余按数值相对较大者归一；「胜/负」等文本解析失败时该行不显示对比条（仅显示数字）。
+10. **本赛季交战以赛程统计为准（常规赛口径）**：只取 `get_cba_matchs` 中 `ScheduleTypeID=1`（常规赛）的双方已结束（`Status=4`）且开赛早于本场、开赛时间 ≥ 赛季起始年-07-01 的场次；`ScheduleTypeID=3` 为季前赛/杯赛（全季 30 场，集中在 10 月上旬），**不计入交手/连胜/上一场/缺阵推断**。修正记录：sid=100110597（浙江 vs 青岛 12-28）常规赛实际未交手，此前误把 10-09 季前赛（77-81）算成本赛季交手——XML 的 `SeasonHomeWins/SeasonHomeLoss=0/0` 本来就是对的。无交手记录时行内显示「常规赛尚未交手 · 本场为赛季首次对决」。
