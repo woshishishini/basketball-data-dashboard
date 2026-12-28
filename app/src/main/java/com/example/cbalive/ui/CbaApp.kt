@@ -146,7 +146,6 @@ fun CbaApp(vm: MainViewModel) {
                         if (screen == SCREEN_MATCH) {
                             TextButton(onClick = { vm.backToPicker() }) { Text("返回") }
                         }
-                        UpdateCheckButton()
                     },
                 )
             }
@@ -248,7 +247,7 @@ private fun SettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("设置", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("实时数据源", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text("选择赛程 / 比分 / 统计 / 场上五人的取数来源。切换后立即刷新当前页，设置会保存。",
@@ -324,6 +323,7 @@ private fun SettingsDialog(
                     Spacer(Modifier.width(8.dp))
                     Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOn)
                 }
+                UpdateSection(onClose = onDismiss)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
