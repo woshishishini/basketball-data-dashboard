@@ -60,6 +60,40 @@ data class TeamCompare(
     val away: String,
 )
 
+/** 贝泰 playbyplay 投篮坐标点（原点=篮筐中心，X 左右，Y 向前，单位约米） */
+data class ShotPoint(
+    val side: Int,               // 1=主 2=客
+    val quarter: Int,
+    val x: Double,
+    val y: Double,
+    val made: Boolean,
+    val pointsType: Int,         // 2 / 3 分
+    val player: String = "",
+)
+
+/** 贝泰 summary 球队分节统计 */
+data class QuarterTeamStat(
+    val quarter: Int,
+    val side: Int,               // 1=主 2=客
+    val points: Int = 0,
+    val rebounds: Int = 0,
+    val assists: Int = 0,
+    val fgMade: Int = 0,
+    val fgAttempt: Int = 0,
+    val tpMade: Int = 0,
+    val tpAttempt: Int = 0,
+)
+
+/** 贝泰 summary 球员分节统计 */
+data class QuarterPlayerStat(
+    val quarter: Int,
+    val side: Int,               // 1=主 2=客
+    val name: String,
+    val points: Int = 0,
+    val rebounds: Int = 0,
+    val assists: Int = 0,
+)
+
 /** 赛前背景卡（贝泰资源库 prematch XML） */
 data class BackgroundCard(
     val venue: String = "",
@@ -111,6 +145,10 @@ data class MatchState(
     val onCourtAway: List<CourtPlayer> = emptyList(),
     val playerStats: List<PlayerStat> = emptyList(),
     val teamCompare: List<TeamCompare> = emptyList(),
+    /** 贝泰专属：投篮坐标点 / 分节统计（官网模式为空） */
+    val shotPoints: List<ShotPoint> = emptyList(),
+    val quarterTeamStats: List<QuarterTeamStat> = emptyList(),
+    val quarterPlayerStats: List<QuarterPlayerStat> = emptyList(),
     val background: BackgroundCard = BackgroundCard(),
     val warnings: List<String> = emptyList(),
     val updatedAt: Long = 0L,

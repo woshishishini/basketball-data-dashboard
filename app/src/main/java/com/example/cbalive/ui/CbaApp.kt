@@ -2,6 +2,7 @@ package com.example.cbalive.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +27,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +104,7 @@ fun CbaApp(vm: MainViewModel) {
     val selectedTeam by vm.selectedTeam.collectAsState()
     val dataSource by vm.dataSource.collectAsState()
     val keepScreenOn by vm.keepScreenOn.collectAsState()
+    val pollMs by vm.pollMs.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
     var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
@@ -217,8 +221,10 @@ fun CbaApp(vm: MainViewModel) {
         SettingsDialog(
             current = dataSource,
             keepScreenOn = keepScreenOn,
+            pollMs = pollMs,
             onSelect = { vm.setDataSource(it) },
             onKeepScreenOn = { vm.setKeepScreenOn(it) },
+            onPollMs = { vm.setPollMs(it) },
             onDismiss = { showSettings = false },
         )
     }
@@ -228,8 +234,10 @@ fun CbaApp(vm: MainViewModel) {
 private fun SettingsDialog(
     current: String,
     keepScreenOn: Boolean,
+    pollMs: Long,
     onSelect: (String) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    onPollMs: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val options = listOf(
@@ -262,6 +270,41 @@ private fun SettingsDialog(
                                 else
                                     "AES 加密，官网全量动作流与换人推导；请求较多、刷新略慢",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text("实时数据轮询间隔", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Text("比赛详情页与当日有进行中比赛时的取数频率，默认 1 秒；1 秒请求量较大，网络不稳可调大。设置会保存。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1000L, 2000L, 3000L, 5000L, 10000L).forEach { ms ->
+                        val selected = pollMs == ms
+                        Box(
+                            Modifier.weight(1f).height(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .clickable { onPollMs(ms) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "${ms / 1000}秒",
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -635,6 +678,14 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         }
         item(key = "t_compare") { SectionTitle("球队数据对比（左主 / 右客）") }
         item(key = "compare") { TeamCompareCard(s.teamCompare) }
+        if (dataSource == SOURCE_BEITAI && s.quarterTeamStats.isNotEmpty()) {
+            item(key = "t_quarter") { SectionTitle("分节统计（贝泰）") }
+            item(key = "quarter") { QuarterStatsCard(s) }
+        }
+        if (dataSource == SOURCE_BEITAI && s.shotPoints.isNotEmpty()) {
+            item(key = "t_shot") { SectionTitle("投篮分布（贝泰坐标）") }
+            item(key = "shot") { ShotChartCard(s) }
+        }
         item(key = "t_bg") { SectionTitle("赛前背景") }
         item(key = "bg") { BackgroundCardView(s.background) }
     }
@@ -890,6 +941,197 @@ private fun TeamCompareCard(rows: List<TeamCompare>) {
     }
 }
 
+/** 分节统计卡：球队每节指标对比 + 球员单节得分 TOP3（贝泰 summary 分节数组） */
+@Composable
+private fun QuarterStatsCard(s: MatchState) {
+    val teamMetrics = listOf(
+        "得分" to { q: QuarterTeamStat -> q.points },
+        "篮板" to { q: QuarterTeamStat -> q.rebounds },
+        "助攻" to { q: QuarterTeamStat -> q.assists },
+        "三分" to { q: QuarterTeamStat -> q.tpMade },
+        "投篮命中" to { q: QuarterTeamStat -> q.fgMade },
+    )
+    var metricIdx by remember { mutableStateOf(0) }
+    var selectedQ by remember { mutableStateOf(0) } // 0=自动取首节
+    val quarters = remember(s.quarterTeamStats) {
+        s.quarterTeamStats.map { it.quarter }.distinct().sorted()
+    }
+    val pick = teamMetrics[metricIdx].second
+    val homeByQ = remember(s.quarterTeamStats, metricIdx) {
+        s.quarterTeamStats.filter { it.side == 1 }.associate { it.quarter to pick(it) }
+    }
+    val awayByQ = remember(s.quarterTeamStats, metricIdx) {
+        s.quarterTeamStats.filter { it.side == 2 }.associate { it.quarter to pick(it) }
+    }
+    val diffByQ = remember(homeByQ, awayByQ) {
+        quarters.associate { q -> q to (homeByQ[q] ?: 0) - (awayByQ[q] ?: 0) }
+    }
+    val playerQ = if (selectedQ == 0) (quarters.firstOrNull() ?: 1) else selectedQ
+    val playerTop = remember(s.quarterPlayerStats, playerQ) {
+        fun top(side: Int) = s.quarterPlayerStats
+            .filter { it.quarter == playerQ && it.side == side }
+            .sortedByDescending { it.points }.take(3)
+            .joinToString(" · ") { "${it.name} ${it.points}" }
+        top(1) to top(2)
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(Modifier.fillMaxWidth(), colors = noBgCardColors(), elevation = noElevation()) {
+        Column(Modifier.padding(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                teamMetrics.forEachIndexed { i, (label, _) ->
+                    FilterChip(label, metricIdx == i) { metricIdx = i }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("节次", fontSize = 11.sp, color = muted, modifier = Modifier.width(44.dp))
+                quarters.forEach { q ->
+                    Text("Q$q", fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+                }
+                Text("合计", fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+            }
+            QuarterStatLine("主队", homeColorOf(s), homeByQ, quarters)
+            QuarterStatLine("客队", awayColorOf(s), awayByQ, quarters)
+            QuarterStatLine("分差", muted, diffByQ, quarters, diff = true)
+            if (s.quarterPlayerStats.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(6.dp))
+                Text("球员单节得分 TOP3", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = muted)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quarters.forEach { q ->
+                        FilterChip("Q$q", playerQ == q) { selectedQ = q }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("主 ${s.homeTeam}：${playerTop.first.ifBlank { "—" }}",
+                    fontSize = 11.sp, color = homeColorOf(s), maxLines = 2)
+                Text("客 ${s.awayTeam}：${playerTop.second.ifBlank { "—" }}",
+                    fontSize = 11.sp, color = awayColorOf(s), maxLines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuarterStatLine(
+    label: String, color: Color, byQ: Map<Int, Int>, quarters: List<Int>, diff: Boolean = false
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color,
+            modifier = Modifier.width(44.dp))
+        quarters.forEach { q ->
+            val v = byQ[q] ?: 0
+            Text(if (diff && v > 0) "+$v" else v.toString(), fontSize = 12.sp,
+                modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+        }
+        val total = quarters.sumOf { byQ[it] ?: 0 }
+        Text(if (diff && total > 0) "+$total" else total.toString(), fontSize = 12.sp,
+            fontWeight = FontWeight.Bold, modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+    }
+}
+
+/** 投篮分布卡：贝泰 playbyplay ShotCoordX/Y，原点=篮筐，实心=命中，空心=不中 */
+@Composable
+private fun ShotChartCard(s: MatchState) {
+    var sideFilter by remember { mutableStateOf(0) }
+    var qFilter by remember { mutableStateOf(0) }
+    val points = remember(s.shotPoints, sideFilter, qFilter) {
+        s.shotPoints.filter {
+            (sideFilter == 0 || it.side == sideFilter) && (qFilter == 0 || it.quarter == qFilter)
+        }
+    }
+    val fg = points.size
+    val made = points.count { it.made }
+    val tp = points.filter { it.pointsType == 3 }
+    val tpMade = tp.count { it.made }
+    val pct = if (fg > 0) "${made * 100 / fg}%" else "—"
+    val tpPct = if (tp.isNotEmpty()) "${tpMade * 100 / tp.size}%" else "—"
+    val homeC = homeColorOf(s)
+    val awayC = awayColorOf(s)
+    val courtLine = MaterialTheme.colorScheme.outlineVariant
+    Card(Modifier.fillMaxWidth(), colors = noBgCardColors(), elevation = noElevation()) {
+        Column(Modifier.padding(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip("全部", sideFilter == 0) { sideFilter = 0 }
+                FilterChip("主队", sideFilter == 1) { sideFilter = 1 }
+                FilterChip("客队", sideFilter == 2) { sideFilter = 2 }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 1, 2, 3, 4, 5).forEach { q ->
+                    FilterChip(if (q == 0) "全部节" else "Q$q", qFilter == q) { qFilter = q }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Canvas(Modifier.fillMaxWidth().height(300.dp)) {
+                val pad = 10.dp.toPx()
+                // 坐标范围 X[-25,25] / Y[-3,40]，等比缩放保证超远三分也不出框
+                val scale = minOf((size.width - 2 * pad) / 50f, (size.height - 2 * pad) / 43f)
+                val cx = size.width / 2f
+                val cy = pad + 3f * scale
+                fun px(x: Double) = cx + x.toFloat() * scale
+                fun py(y: Double) = cy + y.toFloat() * scale
+                // 半场边界与底线
+                drawRect(
+                    color = courtLine,
+                    topLeft = Offset(px(-25.0), py(-3.0)),
+                    size = androidx.compose.ui.geometry.Size(50f * scale, 43f * scale),
+                    style = Stroke(1.dp.toPx()),
+                )
+                drawLine(color = courtLine, start = Offset(px(-25.0), py(-1.6)),
+                    end = Offset(px(25.0), py(-1.6)), strokeWidth = 1.dp.toPx())
+                // 三分弧（半径约 22.5 米制单位）
+                val r3 = 22.5f * scale
+                drawArc(color = courtLine, startAngle = 0f, sweepAngle = 180f, useCenter = false,
+                    topLeft = Offset(cx - r3, cy - r3),
+                    size = androidx.compose.ui.geometry.Size(2 * r3, 2 * r3),
+                    style = Stroke(1.2.dp.toPx()))
+                drawLine(color = courtLine, start = Offset(cx - r3, cy),
+                    end = Offset(cx - r3, py(-1.6)), strokeWidth = 1.2.dp.toPx())
+                drawLine(color = courtLine, start = Offset(cx + r3, cy),
+                    end = Offset(cx + r3, py(-1.6)), strokeWidth = 1.2.dp.toPx())
+                // 限制区、罚球圈、篮筐
+                drawRect(color = courtLine, topLeft = Offset(px(-2.45), cy),
+                    size = androidx.compose.ui.geometry.Size(4.9f * scale, 5.8f * scale),
+                    style = Stroke(1.dp.toPx()))
+                drawCircle(color = courtLine, center = Offset(cx, py(5.8)),
+                    radius = 1.8f * scale, style = Stroke(1.dp.toPx()))
+                drawCircle(color = courtLine, center = Offset(cx, cy),
+                    radius = 0.45f * scale, style = Stroke(1.6.dp.toPx()))
+                val r = 4.2.dp.toPx()
+                points.forEach { p ->
+                    val c = if (p.side == 1) homeC else awayC
+                    val o = Offset(px(p.x), py(p.y))
+                    if (p.made) {
+                        drawCircle(color = c, center = o, radius = r)
+                        drawCircle(color = Color.White, center = o, radius = r,
+                            style = Stroke(1.dp.toPx()))
+                    } else {
+                        drawCircle(color = c, center = o, radius = r,
+                            style = Stroke(1.6.dp.toPx()))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("● 命中  ○ 不中", fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("■ 主 ${s.homeTeam}", fontSize = 11.sp, color = homeC)
+                    Text("■ 客 ${s.awayTeam}", fontSize = 11.sp, color = awayC)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("投篮 $made/$fg（$pct） · 三分 $tpMade/${tp.size}（$tpPct）",
+                fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
 @Composable
 private fun BackgroundCardView(b: BackgroundCard) {
     Card(Modifier.fillMaxWidth(), colors = noBgCardColors(), elevation = noElevation()) {
@@ -1074,8 +1316,22 @@ private fun TeamsScreen(vm: MainViewModel, resetTick: Int) {
                     StandingHeader()
                     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     val standingListState = rememberLazyListState()
+                    // 首次加载后嵌套滚动可能把列表起始位推到中间名次，首次出现非 0 立即归顶，
+                    // 只纠正一次，不干扰后续手动滚动与重复点 tab 回顶
+                    LaunchedEffect(rows.size) {
+                        if (rows.isNotEmpty()) {
+                            var corrected = false
+                            snapshotFlow { standingListState.firstVisibleItemIndex }.collect { idx ->
+                                if (!corrected && idx != 0) {
+                                    corrected = true
+                                    standingListState.scrollToItem(0)
+                                }
+                            }
+                        }
+                    }
                     ScrollToTopOnTick(resetTick, standingListState)
                     LazyColumn(state = standingListState,
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(rows, key = { it.teamId }) { st ->
                             StandingRow(st, onClick = {

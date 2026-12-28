@@ -153,10 +153,10 @@ class Repository {
     @Volatile private var matchsCachedAt = 0L
     private var matchsCache: List<BeitaiMatch> = emptyList()
 
-    /** 全赛季赛程（490 场，265KB）：2 秒内复用缓存，避免首页/比赛页重复下载 */
+    /** 全赛季赛程（490 场，265KB）：500ms 内复用缓存，避免同一轮并发重复下载，又不挡住 1 秒轮询 */
     suspend fun beitaiMatchs(): List<BeitaiMatch> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (now - matchsCachedAt < 2000L && matchsCache.isNotEmpty()) return@withContext matchsCache
+        if (now - matchsCachedAt < 500L && matchsCache.isNotEmpty()) return@withContext matchsCache
         val obj = JSONObject(beitaiGet("get_cba_matchs?source=CDV"))
         val arr = obj.optJSONArray("list") ?: throw Exception("贝泰赛程为空")
         val list = (0 until arr.length()).mapNotNull { i ->

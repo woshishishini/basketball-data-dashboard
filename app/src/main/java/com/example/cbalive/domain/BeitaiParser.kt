@@ -4,7 +4,10 @@ import com.example.cbalive.data.CourtPlayer
 import com.example.cbalive.data.LogCategory
 import com.example.cbalive.data.LogEntry
 import com.example.cbalive.data.PlayerStat
+import com.example.cbalive.data.QuarterPlayerStat
+import com.example.cbalive.data.QuarterTeamStat
 import com.example.cbalive.data.ScheduleGame
+import com.example.cbalive.data.ShotPoint
 import com.example.cbalive.data.TeamCompare
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +72,8 @@ object BeitaiParser {
         val onCourtHome: List<CourtPlayer>,
         val onCourtAway: List<CourtPlayer>,
         val teamCompare: List<TeamCompare>,
+        val quarterTeamStats: List<QuarterTeamStat> = emptyList(),
+        val quarterPlayerStats: List<QuarterPlayerStat> = emptyList(),
     )
 
     private data class ParsedPlayer(val stat: PlayerStat, val onCourt: Boolean, val fouls: Int)
@@ -87,8 +92,72 @@ object BeitaiParser {
                 CourtPlayer(it.stat.name, it.stat.number, it.stat.playerId, it.stat.points, it.fouls)
             },
             teamCompare = parseTeamCompare(arr("liveTeamStats")),
+            quarterTeamStats = parseQuarterTeamStats(arr("liveTeamQuarterStats")),
+            quarterPlayerStats = parseQuarterPlayerStats(arr("livePlayerQuarterStatH"), 1) +
+                parseQuarterPlayerStats(arr("livePlayerQuarterStatV"), 2),
         )
     }
+
+    /** liveTeamQuarterStats：每队每节一条，Type=1 主 / 2 客 */
+    private fun parseQuarterTeamStats(arr: JSONArray): List<QuarterTeamStat> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val q = o.optInt("Quarter")
+            val side = when (o.optInt("Type")) { 1 -> 1; 2 -> 2; else -> return@mapNotNull null }
+            if (q <= 0) return@mapNotNull null
+            QuarterTeamStat(
+                quarter = q,
+                side = side,
+                points = o.optInt("Points"),
+                rebounds = o.optInt("Rebounds"),
+                assists = o.optInt("Assists"),
+                fgMade = o.optInt("FieldGoals"),
+                fgAttempt = o.optInt("FieldGoalsAttempted"),
+                tpMade = o.optInt("ThreePointGoals"),
+                tpAttempt = o.optInt("ThreePointAttempted"),
+            )
+        }
+
+    /** livePlayerQuarterStatH/V：每人每节一条 */
+    private fun parseQuarterPlayerStats(arr: JSONArray, side: Int): List<QuarterPlayerStat> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("CNAlias").ifBlank { o.optString("CNName") }
+            val q = o.optInt("Quarter")
+            if (name.isBlank() || name.equals("null", true) || q <= 0) return@mapNotNull null
+            QuarterPlayerStat(
+                quarter = q,
+                side = side,
+                name = name,
+                points = o.optInt("Points"),
+                rebounds = o.optInt("Rebounds"),
+                assists = o.optInt("Assists"),
+            )
+        }
+
+    /**
+     * playbyplay 投篮坐标 → 投篮点位图数据。
+     * 只取 EventTypeID 3/4（投篮命中/不中）；EventTypeID 1/2 为罚球，坐标恒为 (1,1)，必须排除。
+     * 坐标系：原点=篮筐中心，X 左右（约 -25..25），Y 向前（0..38），三分线半径约 22.5。
+     */
+    fun parseShotPoints(events: List<JSONObject>, homeName: String): List<ShotPoint> =
+        events.mapNotNull { o ->
+            val type = o.optInt("EventTypeID")
+            if (type != 3 && type != 4) return@mapNotNull null
+            val x = o.optDouble("ShotCoordX", Double.NaN)
+            val y = o.optDouble("ShotCoordY", Double.NaN)
+            if (x.isNaN() || y.isNaN() || x == 1.0 && y == 1.0) return@mapNotNull null
+            val name = o.optString("CNAlias").ifBlank { o.optString("FirstName") }
+            ShotPoint(
+                side = if (o.optString("TeamCNAlias") == homeName) 1 else 2,
+                quarter = o.optInt("QuarterNum", 1),
+                x = x,
+                y = y,
+                made = type == 3,
+                pointsType = o.optInt("PointsType"),
+                player = name,
+            )
+        }
 
     /** 解析球员整场统计 */
     private fun parsePlayers(arr: JSONArray, side: Int): List<ParsedPlayer> =

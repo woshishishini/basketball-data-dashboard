@@ -66,7 +66,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val dao: CacheDao = AppDatabase.get(app).dao()
     private val prefs = app.getSharedPreferences("cba_settings", Context.MODE_PRIVATE)
 
-    /** 实时数据源：贝泰（明文 JSON，2 秒级）或 CBA 官网（AES 加密，含完整动作流） */
+    /** 实时数据源：贝泰（明文 JSON，秒级）或 CBA 官网（AES 加密，含完整动作流） */
     private val _dataSource = MutableStateFlow(
         prefs.getString("data_source", SOURCE_BEITAI) ?: SOURCE_BEITAI
     )
@@ -78,6 +78,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _dataSource.value = source
         prefs.edit().putString("data_source", source).apply()
         OnCourtDiff.resetAll()
+        _state.value = _state.value.copy(
+            shotPoints = emptyList(), quarterTeamStats = emptyList(), quarterPlayerStats = emptyList()
+        )
         Log.d("CBA_SOURCE", "切换实时数据源 -> $source")
         refreshCurrent()
     }
@@ -93,6 +96,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _keepScreenOn.value = enabled
         prefs.edit().putBoolean("keep_screen_on", enabled).apply()
         Log.d("CBA_SETTINGS", "屏幕常亮 -> $enabled")
+    }
+
+    /** 实时数据轮询间隔（毫秒）：默认 1 秒，设置可调 1/2/3/5/10 秒，持久化 */
+    private val _pollMs = MutableStateFlow(
+        prefs.getLong("poll_ms", 1000L).coerceIn(1000L, 10000L)
+    )
+    val pollMs: StateFlow<Long> = _pollMs.asStateFlow()
+
+    fun setPollMs(ms: Long) {
+        val clamped = ms.coerceIn(1000L, 10000L)
+        if (_pollMs.value == clamped) return
+        _pollMs.value = clamped
+        prefs.edit().putLong("poll_ms", clamped).apply()
+        Log.d("CBA_SETTINGS", "实时轮询间隔 -> ${clamped}ms")
     }
 
     private fun useBeitai() = _dataSource.value == SOURCE_BEITAI
@@ -195,7 +212,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var previewJob: Job? = null
     /** 首页赛程自动刷新（今日列表的状态/比分也要跟着走） */
     private var schedulePollJob: Job? = null
-    private var pollMs = 5000L
     /** 当前打开的比赛，供下拉刷新/回前台立即重拉 */
     private var currentGame: ScheduleGame? = null
     /** 已查过前瞻的比赛 id，避免每次刷新都翻 10 页新闻 */
@@ -265,7 +281,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCategoryFilter(c: LogCategory?) { _categoryFilter.value = c }
     fun setSideFilter(s: Int?) { _sideFilter.value = s }
-    fun setPollMs(ms: Long) { pollMs = ms }
     fun navigate(s: Int) { _screen.value = s }
     fun clearError() { _error.value = null }
 
@@ -490,6 +505,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     var onCourtAway = emptyList<CourtPlayer>()
                     var playerStats = emptyList<PlayerStat>()
                     var teamCompare = emptyList<TeamCompare>()
+                    var shotPoints = emptyList<com.example.cbalive.data.ShotPoint>()
+                    var quarterTeamStats = emptyList<com.example.cbalive.data.QuarterTeamStat>()
+                    var quarterPlayerStats = emptyList<com.example.cbalive.data.QuarterPlayerStat>()
                     var warnings = emptyList<String>()
                     var logs = official
                     var homeScore = game.homeScore
@@ -506,6 +524,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         onCourtAway = sum?.onCourtAway ?: emptyList()
                         playerStats = sum?.playerStats ?: emptyList()
                         teamCompare = sum?.teamCompare ?: emptyList()
+                        shotPoints = BeitaiParser.parseShotPoints(pbp, game.home)
+                        quarterTeamStats = sum?.quarterTeamStats ?: emptyList()
+                        quarterPlayerStats = sum?.quarterPlayerStats ?: emptyList()
                         val score = sum?.teamCompare?.firstOrNull()
                         homeScore = score?.home?.toIntOrNull() ?: game.homeScore
                         awayScore = score?.away?.toIntOrNull() ?: game.awayScore
@@ -540,6 +561,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         warnings = warnings,
                         playerStats = playerStats,
                         teamCompare = teamCompare,
+                        shotPoints = shotPoints,
+                        quarterTeamStats = quarterTeamStats,
+                        quarterPlayerStats = quarterPlayerStats,
                         background = bg ?: BackgroundCard(),
                         venue = bg?.venue ?: "", roundCn = bg?.roundCn ?: "",
                         updatedAt = System.currentTimeMillis(),
@@ -615,7 +639,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         schedulePollJob = viewModelScope.launch {
             while (isActive) {
                 val hasLive = _schedules.value.any { it.status == 2 }
-                delay(if (hasLive) 5000L else 15000L)
+                delay(if (hasLive) _pollMs.value else 15000L)
                 if (_screen.value != SCREEN_TODAY) continue
                 try {
                     val games = runCatching { daySchedules(day) }.getOrNull()
@@ -664,7 +688,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             selectSeason(_selectedSeason.value)
                         } else loadTeams()
                     }
-                    SCREEN_MATCH -> currentGame?.let { loadMatch(it) }
+                    SCREEN_MATCH -> currentGame?.let { loadMatch(it, keepSession = true) }
                 }
             } finally {
                 delay(600) // 让刷新指示器可见一下，避免一闪而过
@@ -690,7 +714,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             selectSeason(_selectedSeason.value)
                         } else loadTeams()
                     }
-                    SCREEN_MATCH -> currentGame?.let { loadMatch(it) }
+                    SCREEN_MATCH -> currentGame?.let { loadMatch(it, keepSession = true) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -700,30 +724,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadMatch(game: ScheduleGame) {
+    /**
+     * @param keepSession true = 下拉/回前台刷新当前比赛：重启轮询立刻取数，但不清空差分换人记录
+     *                    也不回灌离线缓存；false = 首次进入比赛，重建状态与快照基线
+     */
+    fun loadMatch(game: ScheduleGame, keepSession: Boolean = false) {
         pollJob?.cancel()
         currentGame = game
         if (_screen.value != SCREEN_MATCH) matchFromScreen = _screen.value
         _screen.value = SCREEN_MATCH
-        // 重新进入比赛：清空上一场的 OnCourt 快照基线，首帧只建基线
-        OnCourtDiff.reset(game.scheduleId)
-        _state.value = _state.value.copy(courtSubstitutions = emptyList())
-        // 先灌入离线缓存的日志，断网也有内容
-        viewModelScope.launch {
-            val cached = dao.logs(game.scheduleId).mapNotNull { runCatching {
-                LogParser.fromJson(JSONObject(it.json))
-            }.getOrNull() }
-            if (cached.isNotEmpty()) {
-                _state.value = _state.value.copy(
-                    scheduleId = game.scheduleId,
-                    homeTeam = game.home, awayTeam = game.away,
-                    status = game.status,
-                    homeScore = game.homeScore, awayScore = game.awayScore,
-                    logs = cached.sortedWith(compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock }),
-                )
-            }
+        if (!keepSession) {
+            // 进入新比赛：显式初始化为赛程快照，避免残留上一场比分/队名；
+            // 清空上一场的 OnCourt 快照基线，首帧只建基线
+            OnCourtDiff.reset(game.scheduleId)
+            _state.value = MatchState(
+                scheduleId = game.scheduleId,
+                homeTeam = game.home, awayTeam = game.away,
+                status = game.status,
+                homeScore = game.homeScore, awayScore = game.awayScore,
+            )
         }
         pollJob = viewModelScope.launch {
+            if (!keepSession) {
+                // 先灌入离线缓存的日志，断网也有内容。
+                // 只写 logs：game.homeScore/awayScore 是进场瞬间的旧快照，
+                // 写回比分会让下拉刷新时比分闪回旧值（如 18-21），比分只由轮询中的实时结果权威更新。
+                val cached = dao.logs(game.scheduleId).mapNotNull { runCatching {
+                    LogParser.fromJson(JSONObject(it.json))
+                }.getOrNull() }
+                if (cached.isNotEmpty()) {
+                    _state.value = _state.value.copy(
+                        logs = cached.sortedWith(compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock }),
+                    )
+                }
+            }
             var bgLoaded = false
             var colorLoaded = false
             while (isActive) {
@@ -812,6 +846,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     playerStats = sum.playerStats,
                                     teamCompare = sum.teamCompare,
                                     courtSubstitutions = accSubs,
+                                    shotPoints = BeitaiParser.parseShotPoints(pbp, game.home),
+                                    quarterTeamStats = sum.quarterTeamStats,
+                                    quarterPlayerStats = sum.quarterPlayerStats,
                                 )
                                 if (diffSubs.isNotEmpty()) {
                                     Log.d("CBA_ONCOURT_DIFF", "sid=$sid 差分换人 ${diffSubs.size} 条: " +
@@ -837,6 +874,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 logs = merged,
                                 quarter = if (official.isNotEmpty()) official.last().quarter else newState.quarter,
                                 clock = if (official.isNotEmpty()) official.last().clock else newState.clock,
+                                shotPoints = emptyList(),
+                                quarterTeamStats = emptyList(),
+                                quarterPlayerStats = emptyList(),
                             )
                             if (live != null) {
                                 newState = newState.copy(
@@ -900,8 +940,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } finally {
                     _loading.value = false
                 }
-                // 扣除请求耗时，保证真实 5 秒周期
-                delay((pollMs - (System.currentTimeMillis() - startedAt)).coerceAtLeast(500L))
+                // 扣除请求耗时，保证真实轮询周期（1 秒档也允许短间隔，不再有 500ms 硬下限）
+                delay((_pollMs.value - (System.currentTimeMillis() - startedAt)).coerceAtLeast(100L))
             }
         }
     }
