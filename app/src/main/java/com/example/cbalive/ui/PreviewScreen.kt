@@ -70,9 +70,24 @@ private val PvTeamColors = mapOf(
     "四川锦城" to Color(0xFF00695C),
 )
 
+private val PvTeamKeywords = listOf(
+    "浙商" to Color(0xFFC62828), "稠州" to Color(0xFFD32F2F), "青岛" to Color(0xFF1565C0),
+    "山东" to Color(0xFF3949AB), "辽宁" to Color(0xFF2E7D32),
+    "控股" to Color(0xFF6A1B9A), "北控" to Color(0xFF6A1B9A),
+    "首钢" to Color(0xFF1A237E), "北汽" to Color(0xFF1A237E),
+    "久事" to Color(0xFF00838F), "上海" to Color(0xFF00838F), "山西" to Color(0xFFBF360C),
+    "深圳" to Color(0xFFAD1457), "广州" to Color(0xFFEF6C00), "广东" to Color(0xFFB71C1C),
+    "福建" to Color(0xFF00897B), "新疆" to Color(0xFF283593), "吉林" to Color(0xFF5D4037),
+    "恩都里" to Color(0xFF5D4037), "江苏" to Color(0xFF0277BD), "天津" to Color(0xFF4527A0),
+    "同曦" to Color(0xFF2E7D32), "宁波" to Color(0xFFC2185B), "四川" to Color(0xFF00695C),
+)
+
+private fun pvTeamColor(name: String, fallback: Color): Color =
+    PvTeamColors[name] ?: PvTeamKeywords.firstOrNull { name.contains(it.first) }?.second ?: fallback
+
 private fun pvColors(home: String, away: String): Pair<Color, Color> {
-    val h = PvTeamColors[home] ?: AppHomeFallback
-    var a = PvTeamColors[away] ?: AppAwayFallback
+    val h = pvTeamColor(home, AppHomeFallback)
+    var a = pvTeamColor(away, AppAwayFallback)
     val dist = abs(h.red - a.red) + abs(h.green - a.green) + abs(h.blue - a.blue)
     if (dist < 0.45f) a = if (h.blue > h.red) AppHomeFallback else AppAwayFallback
     return h to a
@@ -120,25 +135,50 @@ private fun PreviewContent(d: PreviewInsight) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         HeroCard(d, homeC, awayC)
 
-        // 1. 历史交锋
-        d.h2hTotal?.let { h2h ->
+        // 1. 历史交锋（本赛季 = 常规赛 + 季后赛全部交手，合计与分项分开显示）
+        run {
+            val games = d.h2hSeasonGames
+            val regGames = games.filter { it.typeId == 1 }
+            val poGames = games.filter { it.typeId == 2 }
+            val totalH2H = d.h2hTotal
             val note = when {
-                h2h.homeWins > h2h.homeLosses -> "${d.homeTeam} 占优"
-                h2h.homeWins < h2h.homeLosses -> "${d.awayTeam} 占优"
+                totalH2H == null -> "本赛季含常规赛与季后赛"
+                totalH2H.homeWins > totalH2H.homeLosses -> "${d.homeTeam} 占优"
+                totalH2H.homeWins < totalH2H.homeLosses -> "${d.awayTeam} 占优"
                 else -> "双方平分秋色"
             }
             PvSectionTitle("历史交锋", note, barColor = homeC)
             PvCard {
-                H2HRow("历史总计", h2h, homeC, awayC)
-                d.h2hLastSeason?.let {
+                totalH2H?.let { h2h ->
+                    H2HRow("历史总计", h2h, homeC, awayC)
+                    d.h2hLastSeason?.let {
+                        PvDivider()
+                        H2HRow("上赛季", it, homeC, awayC)
+                    }
                     PvDivider()
-                    H2HRow("上赛季", it, homeC, awayC)
                 }
-                PvDivider()
                 val seasonH2H = d.h2hSeason
-                if (seasonH2H != null) {
-                    H2HRow("本赛季", seasonH2H, homeC, awayC)
-                    if (d.h2hSeasonGames.isNotEmpty()) SeasonMeetings(d.h2hSeasonGames, homeC, awayC)
+                if (seasonH2H != null || games.isNotEmpty()) {
+                    val w = games.count { it.win }
+                    val agg = seasonH2H ?: PreviewH2H("本赛季", "共 ${games.size} 次", w, games.size - w)
+                    H2HRow("本赛季", agg.copy(note = if (games.isNotEmpty()) "全部 · 共 ${games.size} 次" else agg.note), homeC, awayC)
+                    PvDivider()
+                    val rw = regGames.count { it.win }
+                    H2HRow(
+                        "常规赛",
+                        PreviewH2H("常规赛", if (regGames.isEmpty()) "尚未交手" else "共 ${regGames.size} 次", rw, regGames.size - rw),
+                        homeC, awayC, sub = true,
+                    )
+                    if (poGames.isNotEmpty() || d.phase.contains("季后赛")) {
+                        val pw = poGames.count { it.win }
+                        PvDivider()
+                        H2HRow(
+                            "季后赛",
+                            PreviewH2H("季后赛", if (poGames.isEmpty()) "尚未交手" else "共 ${poGames.size} 次", pw, poGames.size - pw),
+                            homeC, awayC, sub = true,
+                        )
+                    }
+                    if (games.isNotEmpty()) SeasonMeetings(games, homeC, awayC)
                 } else {
                     SeasonNoMeeting()
                 }
@@ -238,56 +278,53 @@ private fun PreviewContent(d: PreviewInsight) {
 
 @Composable
 private fun HeroCard(d: PreviewInsight, homeC: Color, awayC: Color) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(homeC, Color(0xFF2E1B3A), awayC)))
-            .padding(start = 14.dp, end = 14.dp, top = 15.dp, bottom = 13.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 0.dp,
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                buildAnnotatedString {
-                    if (d.seasonLabel.isNotBlank()) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) { append(d.seasonLabel) }
-                        append(" 赛季")
-                    }
-                    if (d.phase.isNotBlank()) append(" · ${d.phase}")
-                },
-                fontSize = 11.sp, color = Color.White.copy(alpha = 0.74f), letterSpacing = 0.6.sp,
-            )
-            if (d.timeText.isNotBlank()) {
-                Text(d.timeText, fontSize = 11.sp, color = Color.White.copy(alpha = 0.74f))
+        Column(Modifier.fillMaxWidth()) {
+            // 顶部 4dp 左主右客双色细条（队色唯一大面积装饰，不做渐变背景）
+            Row(Modifier.fillMaxWidth().height(4.dp)) {
+                Box(Modifier.weight(1f).fillMaxSize().background(homeC))
+                Box(Modifier.weight(1f).fillMaxSize().background(awayC))
             }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            HeroTeam(d.homeTeam, d.homeLogo, d.homeRank, d.homeWins, d.homeLosses, d.homeStreak, Modifier.weight(1f))
-            Column(Modifier.width(64.dp).padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    "VS", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
-                    fontStyle = FontStyle.Italic, color = Color.White, letterSpacing = 1.sp,
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(d.dateShort, fontSize = 11.sp, color = Color.White.copy(alpha = 0.7f))
-            }
-            HeroTeam(d.awayTeam, d.awayLogo, d.awayRank, d.awayWins, d.awayLosses, d.awayStreak, Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(d.dateLong, d.venue).filter { it.isNotBlank() }.forEachIndexed { i, t ->
-                if (i > 0) {
-                    Box(
-                        Modifier.padding(horizontal = 8.dp).size(3.dp).clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.45f))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        buildList {
+                            if (d.seasonLabel.isNotBlank()) add("${d.seasonLabel} 赛季")
+                            if (d.phase.isNotBlank()) add(d.phase)
+                        }.joinToString(" · "),
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.3.sp,
                     )
+                    if (d.timeText.isNotBlank()) {
+                        Text(d.timeText, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Text(t, fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.82f), maxLines = 1)
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    HeroTeam(d.homeTeam, d.homeLogo, d.homeRank, d.homeWins, d.homeLosses, d.homeStreak, homeC, Modifier.weight(1f))
+                    Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("VS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.outline, letterSpacing = 1.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(d.dateShort, style = TnumStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface))
+                    }
+                    HeroTeam(d.awayTeam, d.awayLogo, d.awayRank, d.awayWins, d.awayLosses, d.awayStreak, awayC, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val info = listOf(d.dateLong, d.venue).filter { it.isNotBlank() }.joinToString(" · ")
+                    Text(info, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -296,28 +333,27 @@ private fun HeroCard(d: PreviewInsight, homeC: Color, awayC: Color) {
 @Composable
 private fun HeroTeam(
     name: String, logo: String, rank: Int, wins: Int, losses: Int,
-    streak: String = "", modifier: Modifier = Modifier,
+    streak: String, color: Color, modifier: Modifier = Modifier,
 ) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(58.dp).clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f))
-                .border(1.5.dp, Color.White.copy(alpha = 0.36f), CircleShape),
+            Modifier.size(58.dp).clip(RoundedCornerShape(18.dp))
+                .background(color.copy(alpha = 0.11f)),
             contentAlignment = Alignment.Center,
         ) {
             if (logo.isNotBlank()) {
                 AsyncImage(
                     model = logo, contentDescription = name,
-                    contentScale = ContentScale.Fit, modifier = Modifier.size(42.dp),
+                    contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp),
                 )
             } else {
-                Text(name.take(1), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text(name.take(1), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = color)
             }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.4.sp,
+            name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(3.dp))
         val meta = buildList {
@@ -325,17 +361,11 @@ private fun HeroTeam(
             if (wins + losses > 0) add("$wins 胜 $losses 负")
         }.joinToString(" · ")
         if (meta.isNotBlank()) {
-            Text(meta, fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f), maxLines = 1)
+            Text(meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         if (streak.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .padding(horizontal = 9.dp, vertical = 2.5.dp)
-            ) {
-                Text(streak, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
+            Spacer(Modifier.height(6.dp))
+            StatusPill(streak, if (streak.contains("连胜")) AppWin else AppLose)
         }
     }
 }
@@ -345,7 +375,7 @@ private fun HeroTeam(
 @Composable
 private fun PvSectionTitle(title: String, note: String = "", barColor: Color = MaterialTheme.colorScheme.primary) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 3.dp, height = 14.dp).clip(RoundedCornerShape(2.dp)).background(barColor))
@@ -362,9 +392,9 @@ private fun PvSectionTitle(title: String, note: String = "", barColor: Color = M
 @Composable
 private fun PvCard(border: BorderStroke? = null, content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = border,
         shadowElevation = 0.dp,
     ) {
@@ -380,26 +410,31 @@ private fun PvDivider() {
 // ---------------- 历史交锋 ----------------
 
 @Composable
-private fun H2HRow(label: String, h: PreviewH2H, homeC: Color, awayC: Color) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(84.dp)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+private fun H2HRow(label: String, h: PreviewH2H, homeC: Color, awayC: Color, sub: Boolean = false) {
+    Row(Modifier.fillMaxWidth().padding(vertical = if (sub) 8.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(84.dp).padding(start = if (sub) 10.dp else 0.dp)) {
+            Text(
+                label, fontSize = if (sub) 12.sp else 13.sp,
+                fontWeight = if (sub) FontWeight.Medium else FontWeight.Bold,
+                color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
             Spacer(Modifier.height(2.dp))
-            Text(h.note, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline)
+            Text(h.note, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
         }
         Row(
             Modifier.weight(1f),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${h.homeWins}", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = homeC)
+            val numSize = if (sub) 19.sp else 23.sp
+            Text("${h.homeWins}", style = TnumStyle.copy(fontSize = numSize, fontWeight = FontWeight.ExtraBold, color = homeC))
             Spacer(Modifier.width(2.dp))
             Text("胜", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
             Box(
                 Modifier.padding(horizontal = 6.dp).size(width = 16.dp, height = 1.5.dp)
-                    .background(Color(0xFFD5D1E0))
+                    .background(MaterialTheme.colorScheme.outlineVariant)
             )
-            Text("${h.homeLosses}", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = awayC)
+            Text("${h.homeLosses}", style = TnumStyle.copy(fontSize = numSize, fontWeight = FontWeight.ExtraBold, color = awayC))
             Spacer(Modifier.width(2.dp))
             Text("负", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
         }
@@ -409,12 +444,19 @@ private fun H2HRow(label: String, h: PreviewH2H, homeC: Color, awayC: Color) {
 /** 本赛季尚未交手 */
 @Composable
 private fun SeasonNoMeeting() {
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("本赛季", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(84.dp))
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp)
+            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("本赛季", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.width(8.dp))
         Text(
-            "常规赛尚未交手 · 本场为赛季首次对决", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.outline,
-            textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+            "常规赛/季后赛均尚未交手", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
+        StatusPill("赛季首战", MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -442,6 +484,11 @@ private fun SeasonMeetings(games: List<PreviewH2HGame>, homeC: Color, awayC: Col
                     },
                     fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    g.typeLabel, fontSize = 10.sp, maxLines = 1,
+                    color = if (g.typeId == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 )
                 Spacer(Modifier.width(6.dp))
                 val rc = if (g.win) AppWin else AppLose

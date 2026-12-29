@@ -43,11 +43,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -100,6 +102,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Log.d("CBA_SETTINGS", "屏幕常亮 -> $enabled")
     }
 
+    /** 外观主题：system=跟随系统 / light=浅色 / dark=深色夜场，持久化 */
+    private val _themeMode = MutableStateFlow(
+        prefs.getString("theme_mode", "system") ?: "system"
+    )
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    fun setThemeMode(mode: String) {
+        if (mode !in listOf("system", "light", "dark") || _themeMode.value == mode) return
+        _themeMode.value = mode
+        prefs.edit().putString("theme_mode", mode).apply()
+        Log.d("CBA_SETTINGS", "外观主题 -> $mode")
+    }
+
     /** 实时数据轮询间隔（毫秒）：默认 1 秒，设置可调 1/2/3/5/10 秒，持久化 */
     private val _pollMs = MutableStateFlow(
         prefs.getLong("poll_ms", 1000L).coerceIn(1000L, 10000L)
@@ -140,6 +155,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 赛前前瞻：scheduleId -> 文章。查不到为 null（官网不发属正常） */
     private val _previews = MutableStateFlow<Map<Long, MatchPreview>>(emptyMap())
     val previews: StateFlow<Map<Long, MatchPreview>> = _previews.asStateFlow()
+
+    /** 球队简称/全称 -> 队徽完整 URL（官网 teamList 内存缓存，供比分卡/日志/五人等替换“主/客”文字） */
+    private val _teamLogos = MutableStateFlow<Map<String, String>>(emptyMap())
+    val teamLogos: StateFlow<Map<String, String>> = _teamLogos.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.teams() }.getOrDefault(emptyList()).forEach { t ->
+                val raw = t.logo.trim()
+                val full = when {
+                    raw.isBlank() -> ""
+                    raw.startsWith("//") -> "https:$raw"
+                    else -> raw
+                }
+                if (full.isNotBlank() && t.name.isNotBlank()) _teamLogos.value += (t.name to full)
+            }
+        }
+    }
 
     /** 赛前前瞻 · 结构化版面数据（进入前瞻页时加载） */
     private val _previewInsight = MutableStateFlow<PreviewInsight?>(null)
@@ -217,6 +250,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _playerSeasonStats = MutableStateFlow<List<PlayerSeasonStat>>(emptyList())
     val playerSeasonStats: StateFlow<List<PlayerSeasonStat>> = _playerSeasonStats.asStateFlow()
     private var seasonStatsJob: Job? = null
+    private var teamJob: Job? = null
+    private var historyJob: Job? = null
+    private var scheduleLoadJob: Job? = null
+    private var finishedJob: Job? = null
 
     private var pollJob: Job? = null
     private var previewJob: Job? = null
@@ -358,10 +395,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _roster.value.getOrNull(next)?.playerId?.let { loadSeasonStats(it) }
     }
 
-    /** 加载历史比赛（按日期，覆盖全部赛季） */
+    /** 加载历史比赛（按日期，覆盖全部赛季；连点取消旧请求防串数据） */
     fun loadHistoryByDate(day: String) {
+        historyJob?.cancel()
         historyQuery = Pair(0, day)
-        viewModelScope.launch {
+        historyJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val list = daySchedules(day)
@@ -369,37 +407,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val season = seasonLabelOf(day)
                 _historyLabel.value = "${day} · ${list.size} 场" + if (season.isNotBlank()) " · $season 赛季" else ""
                 _error.value = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "历史赛程加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
 
-    /** 加载历史比赛（按轮次，走贝泰资源库，再映射成统一的 ScheduleGame） */
+    /** 加载历史比赛（按轮次，走贝泰资源库；状态与比分对齐 get_cba_matchs 真实状态，不硬编码已结束） */
     fun loadHistoryByRound(round: Int) {
+        historyJob?.cancel()
         historyQuery = Pair(1, round.toString())
-        viewModelScope.launch {
+        historyJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val rows = repo.roundSchedule(round)
+                val metaMap = runCatching { repo.beitaiMatchs().associateBy { it.scheduleId } }.getOrDefault(emptyMap())
+                val nowText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
+                    .format(java.util.Date())
                 _historyGames.value = rows.map {
-                    ScheduleGame(it.scheduleId, it.home, it.away, it.time, round, 4)
+                    val m = metaMap[it.scheduleId]
+                    if (m != null) {
+                        ScheduleGame(it.scheduleId, it.home, it.away, m.time.ifBlank { it.time }, round,
+                            BeitaiParser.normalizeStatus(m), m.homeScore, m.awayScore)
+                    } else {
+                        // 非本赛季轮次资源查不到 meta：时间早于当前且非空则按已结束处理，否则未开赛
+                        val past = it.time.length >= 16 && it.time.take(16) < nowText
+                        ScheduleGame(it.scheduleId, it.home, it.away, it.time, round, if (past) 4 else 1)
+                    }
                 }
                 _historyLabel.value = "第${round}轮 · ${rows.size} 场"
                 _error.value = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "轮次赛程加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
 
     /** 加载球队列表 + 当前赛季排名（排名失败不影响球队列表） */
     fun loadTeams() {
-        viewModelScope.launch {
+        teamJob?.cancel()
+        teamJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val ts = repo.teams()
@@ -424,16 +479,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     emptyList()
                 }
                 _standings.value = st
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "球队列表加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
 
-    /** 选球队：拉它的赛季列表，默认选中当前赛季，并加载花名册 */
+    /** 底部「球队」tab 点击：首次/从别的页切来时进球队页；不粗暴清空正在看的花名册（当前页重点由 UI 负责滚回顶部） */
+    fun onTeamsTabClick() {
+        if (_screen.value != SCREEN_TEAMS) {
+            _screen.value = SCREEN_TEAMS
+            if (_teams.value.isEmpty()) loadTeams()
+        }
+    }
+
+    /** 选球队：拉它的赛季列表，默认选中当前赛季，并加载花名册（取消上一次选队/选赛季防串数据） */
     fun selectTeam(team: TeamInfo) {
+        teamJob?.cancel()
         _selectedTeam.value = team
         _roster.value = emptyList()
         _coach.value = CoachInfo()
@@ -441,7 +507,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _selectedPlayerIndex.value = -1
         _rosterScrollTarget.value = -1
         _rosterScrollRestore.value = null
-        viewModelScope.launch {
+        teamJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val ss = repo.seasons(team.teamId)
@@ -451,38 +517,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (cur.isNotBlank()) {
                     val rosterJob = async(Dispatchers.IO) { runCatching { repo.roster(team.teamId, cur) }.getOrDefault(emptyList()) }
                     val coachJob = async(Dispatchers.IO) { runCatching { repo.coach(team.teamId, cur) }.getOrDefault(CoachInfo()) }
-                    _roster.value = rosterJob.await()
-                    _coach.value = coachJob.await()
+                    val r = rosterJob.await()
+                    val c = coachJob.await()
+                    if (isActive) {
+                        _roster.value = r
+                        _coach.value = c
+                    }
                 }
                 _teamColor.value = runCatching { repo.teamColor(team.teamId) }.getOrDefault("")
                 _error.value = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "球员名单加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
 
-    /** 切换赛季：重新拉该队该赛季花名册 */
+    /** 切换赛季：重新拉该队该赛季花名册（与选队共享 teamJob，取消旧赛季响应） */
     fun selectSeason(season: String) {
         val team = _selectedTeam.value ?: return
+        teamJob?.cancel()
         _selectedSeason.value = season
         _roster.value = emptyList()
         _rosterScrollTarget.value = -1
         _rosterScrollRestore.value = null
-        viewModelScope.launch {
+        teamJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val rosterJob = async(Dispatchers.IO) { runCatching { repo.roster(team.teamId, season) }.getOrDefault(emptyList()) }
                 val coachJob = async(Dispatchers.IO) { runCatching { repo.coach(team.teamId, season) }.getOrDefault(CoachInfo()) }
-                _roster.value = rosterJob.await()
-                _coach.value = coachJob.await()
-                _error.value = null
+                val r = rosterJob.await()
+                val c = coachJob.await()
+                if (isActive) {
+                    _roster.value = r
+                    _coach.value = c
+                    _error.value = null
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "球员名单加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
@@ -495,12 +574,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从历史查询进入比赛详情（比赛已结束，拉一次即可，无需轮询） */
     fun loadFinishedMatch(game: ScheduleGame) {
         pollJob?.cancel()
+        finishedJob?.cancel()
         currentGame = game
         if (_screen.value != SCREEN_MATCH) matchFromScreen = _screen.value
         _screen.value = SCREEN_MATCH
         OnCourtDiff.reset(game.scheduleId)
-        _state.value = _state.value.copy(courtSubstitutions = emptyList())
-        viewModelScope.launch {
+        _state.value = MatchState(
+            scheduleId = game.scheduleId,
+            homeTeam = game.home, awayTeam = game.away,
+            status = 4, homeScore = game.homeScore, awayScore = game.awayScore,
+            quarter = 4, clock = "00:00",
+        )
+        finishedJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val sid = game.scheduleId
@@ -562,6 +647,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (guestPts >= 0) awayScore = guestPts
                     }
 
+                    ensureActive()
                     _state.value = _state.value.copy(
                         scheduleId = sid,
                         homeTeam = game.home, awayTeam = game.away,
@@ -590,14 +676,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _error.value = "历史比赛加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
     }
 
-    /** 返回进入比赛前的来源页（今日进回今日、历史进回历史），停止轮询 */
+    /** 返回进入比赛前的来源页（今日进回今日、历史进回历史），停止轮询与未完成的历史比赛请求 */
     fun backToPicker() {
         pollJob?.cancel()
+        finishedJob?.cancel()
+        _loading.value = false
         OnCourtDiff.reset(_state.value.scheduleId)
         _screen.value = matchFromScreen
         _state.value = MatchState()
@@ -647,7 +735,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Log.w("CBA_PREVIEW", "load failed: ${e.message}")
                 _previewError.value = e.message ?: "赛前前瞻加载失败"
             } finally {
-                _previewLoading.value = false
+                if (isActive) _previewLoading.value = false
             }
         }
     }
@@ -681,9 +769,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 先拿当日赛程（选比赛用）；同时启动首页自动刷新，解决列表状态/比分不动 */
     fun loadSchedules(day: String) {
+        scheduleLoadJob?.cancel()
         todayDay = day
         previewJob?.cancel()
-        viewModelScope.launch {
+        scheduleLoadJob = viewModelScope.launch {
             try {
                 _loading.value = true
                 val games = daySchedules(day)
@@ -706,10 +795,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "赛程加载失败: ${e.message}"
             } finally {
-                _loading.value = false
+                if (isActive) _loading.value = false
             }
         }
         startScheduleAutoRefresh(day)
@@ -832,7 +923,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // 先灌入离线缓存的日志，断网也有内容。
                 // 只写 logs：game.homeScore/awayScore 是进场瞬间的旧快照，
                 // 写回比分会让下拉刷新时比分闪回旧值（如 18-21），比分只由轮询中的实时结果权威更新。
-                val cached = dao.logs(game.scheduleId).mapNotNull { runCatching {
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { dao.logs(game.scheduleId) }.getOrDefault(emptyList())
+                }.mapNotNull { runCatching {
                     LogParser.fromJson(JSONObject(it.json))
                 }.getOrNull() }
                 if (cached.isNotEmpty()) {
@@ -843,17 +936,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             var bgLoaded = false
             var colorLoaded = false
+            var firstRound = true
+            // 官网事件流本地缓存：拉不到时保留上一份非空结果，避免日志在全量动作流与贝泰投篮流之间来回跳变
+            var officialLogsCache = emptyList<LogEntry>()
+            var lastEventsAt = 0L
+            var finishedRounds = 0
+            val newestFirst = compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock }
             while (isActive) {
                 val startedAt = System.currentTimeMillis()
+                var roundOk = false
                 try {
-                    _loading.value = true
+                    if (firstRound) _loading.value = true
                     val sid = game.scheduleId
                     coroutineScope {
-                        val eventJobs = (1..7).map { q ->
+                        // 官网 7 节事件单独节流：首次或距上次拉取超过 max(3s, 3倍轮询间隔) 才拉，绝不阻塞贝泰比分刷新
+                        val needEvents = officialLogsCache.isEmpty() ||
+                            startedAt - lastEventsAt >= maxOf(3000L, _pollMs.value * 3)
+                        val eventJobs: List<kotlinx.coroutines.Deferred<List<JSONObject>>>? = if (needEvents) (1..7).map { q ->
                             async(Dispatchers.IO) {
-                                runCatching { repo.events(sid, q) }.getOrDefault(emptyList())
+                                runCatching { repo.events(sid, q) }.getOrDefault(emptyList<JSONObject>())
                             }
-                        }
+                        } else null
+
                         val colorJob = if (!colorLoaded) async(Dispatchers.IO) {
                             runCatching { repo.baseInfo(sid) }.getOrDefault(JSONObject())
                         } else null
@@ -861,8 +965,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             runCatching { repo.background(sid) }.getOrNull()
                         } else null
 
-                        val all = eventJobs.flatMap { it.await() }
-                        val official = LogParser.parseAll(all).first
+                        // 比赛背景/颜色不阻塞比分：先发起，后面统一收尾 await
                         var newState = _state.value.copy(
                             scheduleId = sid,
                             homeTeam = game.home, awayTeam = game.away,
@@ -871,8 +974,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         var ok = false
 
                         if (useBeitai()) {
-                            // 贝泰为主：matchs(比分/状态) + summary(统计/场上五人真值) + playbyplay(投篮兜底)
-                            // 官网 events 仅补齐换人/犯规/暂停/跳球（贝泰公网过滤了这些动作序号）
+                            // 贝泰主数据立即并发拉取并优先写回比分/场上五人，不等官网 events
                             val sumJob = async(Dispatchers.IO) {
                                 runCatching { repo.beitaiSummary(sid) }.getOrNull()
                             }
@@ -886,43 +988,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val live = liveJob.await()
                             val pbp = pbpJob.await()
                             val pbpLogs = BeitaiParser.parsePlayByPlay(pbp, game.home)
-                            val logs = if (official.isNotEmpty()) official else pbpLogs
-                            val merged = logs.sortedWith(
-                                compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock }
-                            )
                             val lastPbp = pbp.lastOrNull()
-                            val qClock = when {
-                                lastPbp != null -> lastPbp.optInt("QuarterNum", 1) to
-                                    "%02d:%02d".format(lastPbp.optDouble("Minutes").toInt(),
-                                        lastPbp.optDouble("Seconds").toInt())
-                                official.isNotEmpty() -> official.last().quarter to official.last().clock
-                                else -> null
+                            val pbpClock = lastPbp?.let {
+                                it.optInt("QuarterNum", 1) to
+                                    "%02d:%02d".format(it.optDouble("Minutes").toInt(), it.optDouble("Seconds").toInt())
                             }
-                            newState = newState.copy(logs = merged)
 
+                            // 第一阶段：先更新比分/状态/五人/统计（不等官网 events）
+                            var s1 = newState
                             if (live != null) {
                                 var st = BeitaiParser.normalizeStatus(live)
-                                if (st == 1 && (pbp.isNotEmpty() || official.isNotEmpty())) st = 2
-                                var q = qClock?.first ?: newState.quarter
-                                var clk = qClock?.second ?: newState.clock
+                                if (st == 1 && (pbp.isNotEmpty() || officialLogsCache.isNotEmpty())) st = 2
+                                var q = pbpClock?.first ?: s1.quarter
+                                var clk = pbpClock?.second ?: s1.clock
                                 if (st == 4) { q = 4; clk = "00:00" }
-                                newState = newState.copy(
-                                    status = st,
-                                    homeScore = live.homeScore, awayScore = live.awayScore,
+                                s1 = s1.copy(
+                                    status = st, homeScore = live.homeScore, awayScore = live.awayScore,
                                     quarter = q, clock = clk,
                                 )
-                            } else if (qClock != null) {
-                                newState = newState.copy(quarter = qClock.first, clock = qClock.second)
+                            } else if (pbpClock != null) {
+                                s1 = s1.copy(quarter = pbpClock.first, clock = pbpClock.second)
                             }
                             if (sum != null) {
-                                // 统计页换上换下：贝泰模式下由 OnCourt 连续快照差分得到，
-                                // 与场上五人真值严格一致；实时日志仍保留官网 events 全量动作流
                                 val diffSubs = OnCourtDiff.diff(
-                                    sid, sum.onCourtHome, sum.onCourtAway,
-                                    newState.quarter, newState.clock,
+                                    sid, sum.onCourtHome, sum.onCourtAway, s1.quarter, s1.clock,
                                 )
-                                val accSubs = (newState.courtSubstitutions + diffSubs).takeLast(120)
-                                newState = newState.copy(
+                                val accSubs = (s1.courtSubstitutions + diffSubs).takeLast(120)
+                                s1 = s1.copy(
                                     onCourtHome = sum.onCourtHome,
                                     onCourtAway = sum.onCourtAway,
                                     warnings = emptyList(),
@@ -938,9 +1030,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         diffSubs.joinToString("; ") { "${it.text} Q${it.quarter} ${it.clock}" })
                                 }
                             }
-                            ok = sum != null || live != null || logs.isNotEmpty()
+                            ok = sum != null || live != null
+                            // 立即把比分/状态/五人/统计推到 UI，不等官网 events 与背景/队色
+                            _state.value = s1
+
+                            // 第二阶段：拉官网 events（若本轮需要）后补全全量动作流日志；拉不到沿用缓存或 pbp
+                            val officialNow: List<LogEntry> = if (eventJobs != null) {
+                                val all = eventJobs.flatMap { it.await() }
+                                lastEventsAt = startedAt
+                                LogParser.parseAll(all).first.also {
+                                    if (it.isNotEmpty()) officialLogsCache = it
+                                }
+                            } else emptyList()
+                            val effOfficial = officialNow.ifEmpty { officialLogsCache }
+                            val logs = if (effOfficial.isNotEmpty()) effOfficial else pbpLogs
+                            val merged = logs.sortedWith(newestFirst)
+                            val qClock = when {
+                                pbpClock != null -> pbpClock
+                                effOfficial.isNotEmpty() -> effOfficial.last().let { it.quarter to it.clock }
+                                else -> null
+                            }
+                            // 若贝泰 live 缺失，用最新日志时钟补节次；live 存在且 qClock 更新则优先 live/pbp 时间
+                            newState = s1.copy(logs = merged)
+                            if (live == null && qClock != null && s1.quarter <= qClock.first) {
+                                newState = newState.copy(quarter = qClock.first, clock = qClock.second)
+                            }
+                            ok = ok || logs.isNotEmpty()
                         } else {
-                            // 官网模式：schedules/day(比分/状态) + boxscore(统计/推导场上五人) + events(完整动作流)
+                            // 官网模式：boxscore 与 live 并发先回，events 节流拉取
                             val day = game.time.take(10)
                             val liveJob = async(Dispatchers.IO) {
                                 runCatching { repo.liveGame(sid, day) }.getOrNull()
@@ -950,19 +1067,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             val live = liveJob.await()
                             val box = boxJob.await()
-                            val merged = official.sortedWith(
-                                compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock }
-                            )
-                            newState = newState.copy(
-                                logs = merged,
-                                quarter = if (official.isNotEmpty()) official.last().quarter else newState.quarter,
-                                clock = if (official.isNotEmpty()) official.last().clock else newState.clock,
+                            // 第一阶段：官网比分与统计先回写，不等 7 节 events
+                            var s1 = newState.copy(
                                 shotPoints = emptyList(),
                                 quarterTeamStats = emptyList(),
                                 quarterPlayerStats = emptyList(),
                             )
                             if (live != null) {
-                                newState = newState.copy(
+                                s1 = s1.copy(
                                     status = live.status,
                                     homeScore = live.homeScore, awayScore = live.awayScore,
                                     quarter = live.quarter,
@@ -970,27 +1082,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 )
                             }
                             if (box != null) {
-                                val oc = OnCourtTracker.buildOnCourt(box, official)
-                                newState = newState.copy(
-                                    onCourtHome = oc.home,
-                                    onCourtAway = oc.away,
-                                    warnings = oc.warnings,
+                                val oc0 = OnCourtTracker.buildOnCourt(box, officialLogsCache)
+                                s1 = s1.copy(
+                                    onCourtHome = oc0.home,
+                                    onCourtAway = oc0.away,
+                                    warnings = oc0.warnings,
                                     playerStats = OnCourtTracker.parsePlayerStats(box),
                                     teamCompare = buildTeamCompare(box),
                                 )
                             }
-                            ok = live != null || box != null || official.isNotEmpty()
+                            _state.value = s1
+
+                            // 第二阶段：合并官网 events 日志并基于全量日志重放五人
+                            val officialNow: List<LogEntry> = if (eventJobs != null) {
+                                val all = eventJobs.flatMap { it.await() }
+                                lastEventsAt = startedAt
+                                LogParser.parseAll(all).first.also {
+                                    if (it.isNotEmpty()) officialLogsCache = it
+                                }
+                            } else emptyList()
+                            val effOfficial = officialNow.ifEmpty { officialLogsCache }
+                            val merged = effOfficial.sortedWith(newestFirst)
+                            newState = s1.copy(
+                                logs = merged,
+                                quarter = if (live != null) s1.quarter else (effOfficial.lastOrNull()?.quarter ?: s1.quarter),
+                                clock = if (live != null) s1.clock else (effOfficial.lastOrNull()?.clock ?: s1.clock),
+                            )
+                            if (box != null && effOfficial.isNotEmpty()) {
+                                val oc = OnCourtTracker.buildOnCourt(box, effOfficial)
+                                newState = newState.copy(
+                                    onCourtHome = oc.home,
+                                    onCourtAway = oc.away,
+                                    warnings = oc.warnings,
+                                )
+                            }
+                            ok = live != null || box != null || effOfficial.isNotEmpty()
                         }
 
                         if (colorJob != null) {
                             val info = colorJob.await()
                             val hc = info.optString("hostColor")
                             val ac = info.optString("guestColor")
-                            newState = newState.copy(
-                                homeColor = if (hc.startsWith("#")) hc else "",
-                                awayColor = if (ac.startsWith("#")) ac else "",
-                            )
-                            colorLoaded = true
+                            if (hc.startsWith("#") || ac.startsWith("#")) {
+                                newState = newState.copy(
+                                    homeColor = if (hc.startsWith("#")) hc else newState.homeColor,
+                                    awayColor = if (ac.startsWith("#")) ac else newState.awayColor,
+                                )
+                                colorLoaded = true
+                            }
                         }
 
                         if (bgJob != null) {
@@ -1000,28 +1139,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     background = bg,
                                     venue = bg.venue, roundCn = bg.roundCn,
                                 )
-                                dao.saveBackground(BackgroundEntity(
-                                    sid, backgroundToJson(bg), System.currentTimeMillis()
-                                ))
+                                withContext(Dispatchers.IO) {
+                                    runCatching { dao.saveBackground(BackgroundEntity(sid, backgroundToJson(bg), System.currentTimeMillis())) }
+                                }
                                 bgLoaded = true
                             }
                         }
 
+                        ensureActive()
                         _state.value = newState
+                        roundOk = ok
                         if (newState.logs.isNotEmpty()) {
-                            dao.clearLogs(sid)
-                            dao.saveLogs(newState.logs.map { LogEntity(it.id, sid, LogParser.toJson(it).toString()) })
+                            val entities = newState.logs.map { LogEntity(it.id, sid, LogParser.toJson(it).toString()) }
+                            withContext(Dispatchers.IO) {
+                                runCatching { dao.replaceLogs(sid, entities) }
+                            }
                         }
                         // 三个关键源全失败才报错；平时偶发单接口抖动静默保留上一帧
                         _error.value = if (!ok) "刷新失败：网络异常" else null
                     }
+                    firstRound = false
                 } catch (e: CancellationException) {
                     // 切换比赛/退出时 cancel() 轮询属于正常控制流，不是故障
                     throw e
                 } catch (e: Exception) {
                     _error.value = "刷新失败: ${e.message}"
                 } finally {
-                    _loading.value = false
+                    if (firstRound && isActive) _loading.value = false
+                }
+                // 已结束比赛不做永久轮询（下拉刷新/回前台刷新已结束场次时会走到这里）：
+                // 连续 2 轮确认 status==4 后退出循环，避免每 1~2s 空拉 200KB+ 的 summary
+                finishedRounds = if (_state.value.status == 4 && roundOk) finishedRounds + 1 else 0
+                if (finishedRounds >= 2) {
+                    Log.d("CBA_POLL", "sid=${game.scheduleId} 连续两轮确认已结束，停止轮询")
+                    break
                 }
                 // 扣除请求耗时，保证真实轮询周期（1 秒档也允许短间隔，不再有 500ms 硬下限）
                 delay((_pollMs.value - (System.currentTimeMillis() - startedAt)).coerceAtLeast(100L))

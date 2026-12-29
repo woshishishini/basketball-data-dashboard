@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
@@ -42,6 +43,13 @@ interface CacheDao {
 
     @Query("DELETE FROM log_cache WHERE scheduleId = :id")
     suspend fun clearLogs(id: Long)
+
+    /** 事务性清空并写入，避免「先清后写」中途被杀导致离线日志整段丢失 */
+    @Transaction
+    suspend fun replaceLogs(scheduleId: Long, list: List<LogEntity>) {
+        clearLogs(scheduleId)
+        if (list.isNotEmpty()) saveLogs(list)
+    }
 }
 
 @Database(entities = [BackgroundEntity::class, LogEntity::class], version = 1)

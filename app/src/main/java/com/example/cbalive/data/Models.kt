@@ -82,6 +82,16 @@ data class QuarterTeamStat(
     val fgAttempt: Int = 0,
     val tpMade: Int = 0,
     val tpAttempt: Int = 0,
+    val ftMade: Int = 0,
+    val ftAttempt: Int = 0,
+    val steals: Int = 0,
+    val blocks: Int = 0,
+    val turnovers: Int = 0,
+    val fouls: Int = 0,
+    val fastBreakPoints: Int = 0,
+    val secondChancePoints: Int = 0,
+    val pointsOffTurnovers: Int = 0,
+    val biggestLead: Int = 0,
 )
 
 /** 贝泰 summary 球员分节统计 */
@@ -89,10 +99,32 @@ data class QuarterPlayerStat(
     val quarter: Int,
     val side: Int,               // 1=主 2=客
     val name: String,
+    val number: String = "",
+    val playerId: Long? = null,
+    val minutes: String = "",
     val points: Int = 0,
     val rebounds: Int = 0,
     val assists: Int = 0,
-)
+    val steals: Int = 0,
+    val blocks: Int = 0,
+    val turnovers: Int = 0,
+    val fgMade: Int = 0,
+    val fgAttempt: Int = 0,
+    val tpMade: Int = 0,
+    val tpAttempt: Int = 0,
+    val ftMade: Int = 0,
+    val ftAttempt: Int = 0,
+    val plusMinus: Int = 0,
+) {
+    /** 转为单场统计结构，直接复用球员统计表与表头排序 */
+    fun toPlayerStat() = PlayerStat(
+        side = side, name = name, number = number, playerId = playerId,
+        points = points, rebounds = rebounds, assists = assists,
+        steals = steals, blocks = blocks, turnovers = turnovers,
+        fgMade = fgMade, fgAttempt = fgAttempt, tpMade = tpMade, tpAttempt = tpAttempt,
+        ftMade = ftMade, ftAttempt = ftAttempt, plusMinus = plusMinus, minutes = minutes,
+    )
+}
 
 /** 赛前背景卡（贝泰资源库 prematch XML） */
 data class BackgroundCard(
@@ -255,15 +287,17 @@ data class PreviewH2H(
     val total: Int = homeWins + homeLosses,
 )
 
-/** 本赛季一次交手（胜负/比分均为前瞻主队视角；isHome=该场主队是否主场） */
+/** 本赛季一次交手（胜负/比分均为前瞻主队视角；isHome=该场主队是否主场；typeId: 1=常规赛 2=季后赛） */
 data class PreviewH2HGame(
     val date: String,            // 10-09
     val isHome: Boolean,
     val opponent: String,
     val scoreFor: Int,
     val scoreAgainst: Int,
+    val typeId: Int = 1,
 ) {
     val win: Boolean get() = scoreFor > scoreAgainst
+    val typeLabel: String get() = if (typeId == 2) "季后赛" else "常规赛"
     val margin: Int get() = kotlin.math.abs(scoreFor - scoreAgainst)
 }
 

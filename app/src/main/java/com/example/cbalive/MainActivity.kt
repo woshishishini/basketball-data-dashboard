@@ -5,13 +5,19 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.material3.Surface
 import androidx.core.view.WindowCompat
+import android.graphics.drawable.ColorDrawable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.cbalive.ui.CbaApp
+import com.example.cbalive.ui.CbaDarkColors
 import com.example.cbalive.ui.CbaLightColors
 import com.example.cbalive.ui.CbaShapes
 import com.example.cbalive.ui.MainViewModel
@@ -23,8 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 浅色主题：状态栏图标用深色，避免白底白字看不清
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+
         // 设置里的「屏幕常亮」开关：跟随持久化状态实时生效
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -38,7 +43,21 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            MaterialTheme(colorScheme = CbaLightColors, shapes = CbaShapes) {
+            val mode by vm.themeMode.collectAsState()
+            val darkTheme = when (mode) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            LaunchedEffect(darkTheme) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+                window.setBackgroundDrawable(
+                    ColorDrawable(if (darkTheme) android.graphics.Color.parseColor("#0B0C10") else android.graphics.Color.parseColor("#F5F6FA"))
+                )
+            }
+            MaterialTheme(colorScheme = if (darkTheme) CbaDarkColors else CbaLightColors, shapes = CbaShapes) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     CbaApp(vm)
                 }

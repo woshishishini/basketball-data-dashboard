@@ -65,13 +65,30 @@ fun UpdateSection(onClose: () -> Unit) {
         downloading = true
         progress = 0
         scope.launch {
-            val apk = UpdateChecker.download(context, urls) { progress = it }
-            downloading = false
-            if (apk != null) {
-                UpdateChecker.install(context, apk)
-                onClose()
-            } else {
-                Toast.makeText(context, "所有下载源均失败，请检查网络", Toast.LENGTH_LONG).show()
+            try {
+                val apk = UpdateChecker.download(context, urls) { progress = it }
+                if (apk != null) {
+                    val err = UpdateChecker.install(context, apk)
+                    if (err == null) onClose()
+                    else Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                } else {
+                    val hint = UpdateChecker.lastVerifyError
+                    Toast.makeText(
+                        context,
+                        if (hint != null) "安装包校验未通过：$hint" else "所有下载源均失败，请检查网络",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "下载失败：${e.message ?: e.javaClass.simpleName}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                downloading = false
             }
         }
     }

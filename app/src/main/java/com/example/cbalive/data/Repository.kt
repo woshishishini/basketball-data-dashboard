@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -155,21 +157,25 @@ class Repository {
     }
 
     @Volatile private var matchsCachedAt = 0L
-    private var matchsCache: List<BeitaiMatch> = emptyList()
+    @Volatile private var matchsCache: List<BeitaiMatch> = emptyList()
+    private val matchsMutex = Mutex()
 
-    /** 全赛季赛程（490 场，265KB）：500ms 内复用缓存，避免同一轮并发重复下载，又不挡住 1 秒轮询 */
+    /** 全赛季赛程（490 场，265KB）：Mutex 单飞合并并发请求，600ms 内复用缓存防一轮内重复下载 */
     suspend fun beitaiMatchs(): List<BeitaiMatch> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        if (now - matchsCachedAt < 500L && matchsCache.isNotEmpty()) return@withContext matchsCache
-        val obj = JSONObject(beitaiGet("get_cba_matchs?source=CDV"))
-        val arr = obj.optJSONArray("list") ?: throw Exception("贝泰赛程为空")
-        val list = (0 until arr.length()).mapNotNull { i ->
-            runCatching { BeitaiParser.parseMatch(arr.getJSONObject(i)) }.getOrNull()
+        if (System.currentTimeMillis() - matchsCachedAt < 600L && matchsCache.isNotEmpty()) return@withContext matchsCache
+        matchsMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (now - matchsCachedAt < 600L && matchsCache.isNotEmpty()) return@withLock matchsCache
+            val obj = JSONObject(beitaiGet("get_cba_matchs?source=CDV"))
+            val arr = obj.optJSONArray("list") ?: throw Exception("贝泰赛程为空")
+            val list = (0 until arr.length()).mapNotNull { i ->
+                runCatching { BeitaiParser.parseMatch(arr.getJSONObject(i)) }.getOrNull()
+            }
+            if (list.isEmpty()) throw Exception("贝泰赛程解析为空")
+            matchsCache = list
+            matchsCachedAt = System.currentTimeMillis()
+            list
         }
-        if (list.isEmpty()) throw Exception("贝泰赛程解析为空")
-        matchsCache = list
-        matchsCachedAt = now
-        list
     }
 
     /** 按日期取赛程（替代官网 schedules/day） */
@@ -261,10 +267,9 @@ class Repository {
         }
 
         val h2hAttrs = tagAttrs("HeadToHead")
-        val h2h = if (h2hAttrs.isBlank()) "" else listOf(
-            "本赛季 ${attrOf(h2hAttrs, "SeasonHomeWins")}胜${attrOf(h2hAttrs, "SeasonHomeLoss")}负",
-            "历史 ${attrOf(h2hAttrs, "HistoryHomeWins")}胜${attrOf(h2hAttrs, "HistoryHomeLoss")}负",
-        ).joinToString(" · ")
+        // 注：XML 的 SeasonHomeWins/Loss 口径不可靠（含季前赛/错值），本赛季交手由前瞻页按常规赛逐场统计展示
+        val h2h = if (h2hAttrs.isBlank()) "" else
+            "历史 ${attrOf(h2hAttrs, "HistoryHomeWins")}胜${attrOf(h2hAttrs, "HistoryHomeLoss")}负"
 
         /** 解析近 5 场 / 未来 5 场：side="Home"|"Away" 对应 XML 内层，flag 为该队简称 */
         fun schedulesOf(outer: String, side: String, flag: String, withScore: Boolean): List<String> {
@@ -330,9 +335,14 @@ class Repository {
     }
 
     /** CBA 官网：全部球队列表 */
+    @Volatile
+    private var teamsCache: List<TeamInfo>? = null
+
     suspend fun teams(): List<TeamInfo> = withContext(Dispatchers.IO) {
+        val cached = teamsCache
+        if (!cached.isNullOrEmpty()) return@withContext cached
         val arr = JSONArray(get("$CBA_ORIGIN/api/teams/teamList", CBA_REFERER))
-        (0 until arr.length()).map { i ->
+        val list = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             TeamInfo(
                 teamId = o.optLong("teamId"),
@@ -340,6 +350,8 @@ class Repository {
                 logo = o.optString("teamLogo"),
             )
         }
+        if (list.isNotEmpty()) teamsCache = list
+        list
     }
 
     /** 官网当前赛季值：getSeason 里 isDefault=1 的 value（如 2026），兜底取第一条 */
@@ -484,7 +496,7 @@ class Repository {
      * 标题格式：CBA常规赛数据前瞻：主队VS客队（M月D日）
      * 找不到返回 null（官网偶尔不发，属正常，不抛错）。
      */
-    suspend fun findPreview(home: String, away: String, day: String, maxPages: Int = 10): MatchPreview? =
+    suspend fun findPreview(home: String, away: String, day: String, maxPages: Int = 4): MatchPreview? =
         withContext(Dispatchers.IO) {
             val dt = try {
                 java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).parse(day)
@@ -503,23 +515,25 @@ class Repository {
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
                     val title = (item.optString("title")).replace("[br]", " ")
+                    // 标题形如「CBA常规赛数据前瞻：浙江浙商证券VS青岛崂山啤酒（12月28日）」，必须命中当天日期，
+                    // 否则会把两队上一次交手（数月前）的前瞻当本场前瞻展示，宁可返回 null 走 XML 兜底
                     if (!title.contains("数据前瞻") || !title.contains(home) || !title.contains(away)) continue
-                    val score = if (title.contains(dateTag)) 2 else 1
-                    if (score > bestScore) { bestScore = score; best = item }
+                    if (!title.contains(dateTag)) continue
+                    if (bestScore < 2) { bestScore = 2; best = item }
                 }
                 if (bestScore == 2) break   // 精确命中日期，停止翻页
             }
-            val item = best ?: return@withContext null
+            val matched: JSONObject = best?.takeIf { bestScore == 2 } ?: return@withContext null
             val detail = try {
-                portalGet("/news/detail", mapOf("id" to item.optString("id")))
+                portalGet("/news/detail", mapOf("id" to matched.optString("id")))
             } catch (e: Exception) { return@withContext null }
             val html = detail.optString("detail_content")
             MatchPreview(
-                id = item.optString("id"),
-                title = item.optString("title").replace("[br]", " "),
-                publishDate = detail.optString("publish_date").ifBlank { item.optString("publish_date") },
-                origin = detail.optString("origin").ifBlank { item.optString("origin") },
-                url = "https://www.cbaleague.com/#/news/detail/${item.optString("id")}",
+                id = matched.optString("id"),
+                title = matched.optString("title").replace("[br]", " "),
+                publishDate = detail.optString("publish_date").ifBlank { matched.optString("publish_date") },
+                origin = detail.optString("origin").ifBlank { matched.optString("origin") },
+                url = "https://www.cbaleague.com/#/news/detail/${matched.optString("id")}",
                 text = htmlToText(html),
                 blocks = parsePreviewBlocks(html),
             )
@@ -695,11 +709,11 @@ class Repository {
         val homeAbsent = PreviewParser.findAbsent(xmlInfo?.home, loadedRows(game.home, homePrev))
         val awayAbsent = PreviewParser.findAbsent(xmlInfo?.away, loadedRows(game.away, awayPrev))
 
-        // 本赛季已结束的交手（按赛程逐场统计，主队视角，时间正序）
-        // 注意：prematch XML 的 SeasonHomeWins/SeasonHomeLoss 实测不可靠（已交手仍为 0/0），不用
+        // 本赛季已结束的全部交手 = 常规赛(ScheduleTypeID=1) + 季后赛(ScheduleTypeID=2)，不含季前赛(3)/全明星(4)
+        // 注意：prematch XML 的 SeasonHomeWins/SeasonHomeLoss 口径不可靠，不用；逐场统计并携带 typeId 供前端拆分展示
         val seasonStart = xmlInfo?.seasonLabel?.substringBefore("-")?.toIntOrNull()?.let { "$it-07-01" }.orEmpty()
         val seasonMeetings = all.filter { m ->
-            m.scheduleId != sid && m.scheduleTypeId == 1 && BeitaiParser.normalizeStatus(m) == 4 &&
+            m.scheduleId != sid && (m.scheduleTypeId == 1 || m.scheduleTypeId == 2) && BeitaiParser.normalizeStatus(m) == 4 &&
                 m.time.isNotBlank() && m.time < before &&
                 (seasonStart.isBlank() || m.time >= seasonStart) &&
                 ((sameTeamName(m.home, game.home) && sameTeamName(m.away, game.away)) ||
@@ -712,6 +726,7 @@ class Repository {
                 opponent = if (homeIsHome) m.away else m.home,
                 scoreFor = if (homeIsHome) m.homeScore else m.awayScore,
                 scoreAgainst = if (homeIsHome) m.awayScore else m.homeScore,
+                typeId = m.scheduleTypeId,
             )
         }
 
@@ -738,6 +753,7 @@ class Repository {
             homeAbsent = homeAbsent, awayAbsent = awayAbsent,
             homeLogo = logoOf(game.home), awayLogo = logoOf(game.away),
             h2hSeasonGames = seasonMeetings,
+            seasonScheduleLoaded = all.isNotEmpty(),
             homeStreak = streakText(game.home),
             awayStreak = streakText(game.away),
         )

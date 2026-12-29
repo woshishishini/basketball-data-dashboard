@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.cbalive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.5.4"
+        versionCode = 16
+        versionName = "0.6.3"
     }
 
     buildTypes {

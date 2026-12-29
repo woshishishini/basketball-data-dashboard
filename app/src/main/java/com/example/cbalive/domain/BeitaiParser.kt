@@ -24,7 +24,7 @@ data class BeitaiMatch(
     val status: Int,
     val homeScore: Int,
     val awayScore: Int,
-    /** 赛事类型：1=常规赛（默认），3=季前赛/杯赛。前瞻统计只按常规赛口径 */
+    /** 赛事类型：1=常规赛（默认），2=季后赛，3=季前赛/杯赛，4=全明星（DLL SQL 实证）。场均/连胜按常规赛口径 */
     val scheduleTypeId: Int = 1,
 )
 
@@ -118,6 +118,16 @@ object BeitaiParser {
                 fgAttempt = o.optInt("FieldGoalsAttempted"),
                 tpMade = o.optInt("ThreePointGoals"),
                 tpAttempt = o.optInt("ThreePointAttempted"),
+                ftMade = o.optInt("FreeThrows"),
+                ftAttempt = o.optInt("FreeThrowsAttempted"),
+                steals = o.optInt("Steals"),
+                blocks = o.optInt("Blocked"),
+                turnovers = o.optInt("Turnovers"),
+                fouls = o.optInt("PersonalFouls"),
+                fastBreakPoints = o.optInt("FastBreakPoints"),
+                secondChancePoints = o.optInt("SecondChancePoints"),
+                pointsOffTurnovers = o.optInt("PointsOffTurnovers"),
+                biggestLead = o.optInt("BiggestLead"),
             )
         }
 
@@ -127,14 +137,30 @@ object BeitaiParser {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val name = o.optString("CNAlias").ifBlank { o.optString("CNName") }
             val q = o.optInt("Quarter")
-            if (name.isBlank() || name.equals("null", true) || q <= 0) return@mapNotNull null
+            if (name.isBlank() || name.equals("null", true) || name.contains("团队") || q <= 0) return@mapNotNull null
+            val totalSec = o.optInt("Seconds")
+            val mm = totalSec / 60
+            val ss = totalSec % 60
             QuarterPlayerStat(
                 quarter = q,
                 side = side,
                 name = name,
+                number = o.optString("Number"),
+                playerId = o.optLong("PlayerID", 0L).takeIf { it != 0L },
+                minutes = if (totalSec > 0) "%02d:%02d".format(mm, ss) else "",
                 points = o.optInt("Points"),
                 rebounds = o.optInt("Rebounds"),
                 assists = o.optInt("Assists"),
+                steals = o.optInt("Steals"),
+                blocks = o.optInt("Blocked"),
+                turnovers = o.optInt("Turnovers"),
+                fgMade = o.optInt("FieldGoals"),
+                fgAttempt = o.optInt("FieldGoalsAttempted"),
+                tpMade = o.optInt("ThreePointGoals"),
+                tpAttempt = o.optInt("ThreePointAttempted"),
+                ftMade = o.optInt("FreeThrows"),
+                ftAttempt = o.optInt("FreeThrowsAttempted"),
+                plusMinus = o.optInt("PlusMinus"),
             )
         }
 

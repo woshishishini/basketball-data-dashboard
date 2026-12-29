@@ -396,6 +396,7 @@ object PreviewParser {
         homeLogo: String,
         awayLogo: String,
         h2hSeasonGames: List<PreviewH2HGame> = emptyList(),
+        seasonScheduleLoaded: Boolean = true,
         homeStreak: String = "",
         awayStreak: String = "",
     ): PreviewInsight {
@@ -414,13 +415,16 @@ object PreviewParser {
             val w = it.h2hHomeWins; val l = it.h2hHomeLosses
             if (w + l > 0) PreviewH2H("历史总计", "共 ${w + l} 次", w, l) else null
         }
-        // 本赛季交手：优先用赛程里已结束的逐场结果统计；没有时用文章原文兜底
-        val h2hSeason: PreviewH2H? = if (h2hSeasonGames.isNotEmpty()) {
-            val w = h2hSeasonGames.count { it.win }
-            val l = h2hSeasonGames.size - w
-            PreviewH2H("本赛季", "共 ${h2hSeasonGames.size} 次", w, l)
-        } else {
-            art?.h2hSeason
+        // 本赛季交手 = 常规赛 + 季后赛（h2hSeasonGames 已由赛程按 ScheduleTypeID 1/2 过滤）。
+        // 赛程拉取成功时以赛程逐场结果为准（即使 0 场也不用文章口径冒充，防把季前赛算进来）；仅赛程缺失时才用文章原文兜底。
+        val h2hSeason: PreviewH2H? = when {
+            h2hSeasonGames.isNotEmpty() -> {
+                val w = h2hSeasonGames.count { it.win }
+                val l = h2hSeasonGames.size - w
+                PreviewH2H("本赛季", "共 ${h2hSeasonGames.size} 次", w, l)
+            }
+            seasonScheduleLoaded -> null
+            else -> art?.h2hSeason
         }
         val seasonCompare: List<PreviewCompareRow> = art?.seasonCompare?.takeIf { it.isNotEmpty() }
             ?: xml?.let { x ->

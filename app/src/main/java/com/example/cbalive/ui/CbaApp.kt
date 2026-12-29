@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.example.cbalive.data.*
 import com.example.cbalive.domain.LogParser
 import java.text.SimpleDateFormat
@@ -55,7 +56,7 @@ import java.util.*
 /** 缺省主客色：球衣色数据缺失时回退「主红客蓝」（用户规则）；统一取 Design.kt 语义色 */
 private val DefaultHomeColor = AppHomeFallback
 private val DefaultAwayColor = AppAwayFallback
-private val WarnColor = AppWarn
+private val WarnColor: Color @Composable get() = AppWarn
 private const val TAB_RESET_MATCH_LOG = 100
 private const val TAB_RESET_MATCH_STATS = 101
 
@@ -106,7 +107,9 @@ fun CbaApp(vm: MainViewModel) {
     val dataSource by vm.dataSource.collectAsState()
     val keepScreenOn by vm.keepScreenOn.collectAsState()
     val pollMs by vm.pollMs.collectAsState()
+    val themeMode by vm.themeMode.collectAsState()
     val previewInsight by vm.previewInsight.collectAsState()
+    val teamLogos by vm.teamLogos.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
     var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
@@ -130,7 +133,8 @@ fun CbaApp(vm: MainViewModel) {
             if (screen == SCREEN_PREVIEW) {
                 // 前瞻页独立顶栏：左上角返回与系统返回手势共用 closePreview()
                 TopAppBar(
-                    title = { Text("赛前前瞻", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    title = { Text("赛前前瞻", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = { vm.closePreview() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -153,9 +157,10 @@ fun CbaApp(vm: MainViewModel) {
                 )
             } else if (screen != SCREEN_PLAYER) {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     title = {
                         Column {
-                            Text("CBA 赛场数据", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("CBA 赛场数据", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             if (screen == SCREEN_MATCH && state.homeTeam.isNotBlank()) {
                                 Text("${state.homeTeam} vs ${state.awayTeam}",
                                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -178,24 +183,37 @@ fun CbaApp(vm: MainViewModel) {
         },
         bottomBar = {
             if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW) {
-                NavigationBar {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     NavigationBarItem(
                         selected = screen == SCREEN_TODAY,
                         onClick = { vm.navigate(SCREEN_TODAY); tapTab(SCREEN_TODAY) },
                         icon = { Icon(Icons.Outlined.Event, null, Modifier.size(22.dp)) },
-                        label = { Text("今日") },
+                        label = { Text("今日", fontSize = 11.sp) },
+                        colors = itemColors,
                     )
                     NavigationBarItem(
                         selected = screen == SCREEN_HISTORY,
                         onClick = { vm.navigate(SCREEN_HISTORY); tapTab(SCREEN_HISTORY) },
                         icon = { Icon(Icons.Outlined.History, null, Modifier.size(22.dp)) },
-                        label = { Text("历史") },
+                        label = { Text("历史", fontSize = 11.sp) },
+                        colors = itemColors,
                     )
                     NavigationBarItem(
                         selected = screen == SCREEN_TEAMS,
-                        onClick = { vm.navigate(SCREEN_TEAMS); vm.loadTeams(); tapTab(SCREEN_TEAMS) },
+                        onClick = { vm.onTeamsTabClick(); tapTab(SCREEN_TEAMS) },
                         icon = { Icon(Icons.Outlined.Groups, null, Modifier.size(22.dp)) },
-                        label = { Text("球队") },
+                        label = { Text("球队", fontSize = 11.sp) },
+                        colors = itemColors,
                     )
                 }
             }
@@ -215,6 +233,7 @@ fun CbaApp(vm: MainViewModel) {
             Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
                 when (screen) {
                     SCREEN_TODAY -> GamePicker(schedules, previews, loading,
+                        teamLogos = teamLogos,
                         resetTick = resetTicks[SCREEN_TODAY] ?: 0,
                         onPick = { vm.loadMatch(it) },
                         onPreview = { vm.openPreview(it) })
@@ -223,12 +242,31 @@ fun CbaApp(vm: MainViewModel) {
                     SCREEN_PLAYER -> PlayerCardScreen(vm)
                     SCREEN_PREVIEW -> PreviewInsightScreen(vm)
                     SCREEN_MATCH -> Column(Modifier.fillMaxSize()) {
-                        ScoreBar(state)
-                        TabRow(selectedTabIndex = tab) {
-                            Tab(selected = tab == 0, onClick = { vm.setTab(0); tapTab(TAB_RESET_MATCH_LOG) },
-                                text = { Text("实时日志") })
-                            Tab(selected = tab == 1, onClick = { vm.setTab(1); tapTab(TAB_RESET_MATCH_STATS) },
-                                text = { Text("数据统计") })
+                        ScoreBar(state, teamLogos)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shadowElevation = 0.dp,
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(3.dp)) {
+                                listOf(0 to "实时日志", 1 to "数据统计").forEach { (idx, label) ->
+                                    val selected = tab == idx
+                                    Box(
+                                        Modifier.weight(1f).height(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                            .clickable {
+                                                vm.setTab(idx)
+                                                tapTab(if (idx == 0) TAB_RESET_MATCH_LOG else TAB_RESET_MATCH_STATS)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                         if (tab == 0) {
                             FilterBar(sideFilter, catFilter, vm)
@@ -252,9 +290,11 @@ fun CbaApp(vm: MainViewModel) {
             current = dataSource,
             keepScreenOn = keepScreenOn,
             pollMs = pollMs,
+            themeMode = themeMode,
             onSelect = { vm.setDataSource(it) },
             onKeepScreenOn = { vm.setKeepScreenOn(it) },
             onPollMs = { vm.setPollMs(it) },
+            onThemeMode = { vm.setThemeMode(it) },
             onDismiss = { showSettings = false },
         )
     }
@@ -265,9 +305,11 @@ private fun SettingsDialog(
     current: String,
     keepScreenOn: Boolean,
     pollMs: Long,
+    themeMode: String,
     onSelect: (String) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     onPollMs: (Long) -> Unit,
+    onThemeMode: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val options = listOf(
@@ -301,6 +343,27 @@ private fun SettingsDialog(
                                     "AES 加密，官网全量动作流与换人推导；请求较多、刷新略慢",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text("外观主题", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("浅色适合白天，深色夜场适合转播暗环境，设置会保存。", fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色夜场").forEach { (key, label) ->
+                        val selected = themeMode == key
+                        Box(
+                            Modifier.weight(1f).height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { onThemeMode(key) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -361,12 +424,59 @@ private fun SettingsDialog(
     )
 }
 
+/** 按队名解析队徽 URL：先精确匹配，再按简称互相包含匹配（如“浙江稠州金租”与“浙江稠州”） */
+private fun resolveTeamLogo(logos: Map<String, String>, name: String): String {
+    if (name.isBlank() || logos.isEmpty()) return ""
+    logos[name]?.let { return it }
+    val hit = logos.entries.firstOrNull { (k, _) -> k.length >= 2 && name.length >= 2 && (k.contains(name) || name.contains(k)) }
+    return hit?.value.orEmpty()
+}
+
+/**
+ * 主客队徽徽章：优先展示队徽（浅底托保证深色模式下清晰），加载中或失败回退原主/客文字色块。
+ */
+@Composable
+private fun TeamBadge(
+    logoUrl: String,
+    tag: String,
+    color: Color,
+    size: androidx.compose.ui.unit.Dp,
+    corner: androidx.compose.ui.unit.Dp = 8.dp,
+    fallbackBg: Color = color,
+) {
+    val full = if (logoUrl.startsWith("//")) "https:$logoUrl" else logoUrl
+    val fallback: @Composable () -> Unit = {
+        Box(Modifier.size(size).clip(RoundedCornerShape(corner)).background(fallbackBg), contentAlignment = Alignment.Center) {
+            Text(tag, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (full.isBlank()) {
+        fallback()
+    } else {
+        Box(Modifier.size(size).clip(RoundedCornerShape(corner)).background(Color(0xFFF5F6FA)), contentAlignment = Alignment.Center) {
+            SubcomposeAsyncImage(
+                model = full,
+                contentDescription = tag,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(size).padding(size * 0.07f),
+                loading = {
+                    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                        Text(tag, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
+                error = { fallback() },
+            )
+        }
+    }
+}
+
 /** 比赛选择页 */
 @Composable
 private fun GamePicker(
     schedules: List<ScheduleGame>,
     previews: Map<Long, MatchPreview>,
     loading: Boolean,
+    teamLogos: Map<String, String> = emptyMap(),
     resetTick: Int,
     onPick: (ScheduleGame) -> Unit,
     onPreview: (ScheduleGame) -> Unit,
@@ -388,46 +498,51 @@ private fun GamePicker(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(schedules) { g ->
+                items(schedules, key = { it.scheduleId }) { g ->
                     val pv = previews[g.scheduleId]
                     AppCard(Modifier.fillMaxWidth(), onClick = { onPick(g) }) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("${g.home}  vs  ${g.away}", fontWeight = FontWeight.Medium)
-                                    Text("第${g.round}轮 · ${g.time}", fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text(
+                                    (if (g.round > 0) "第${g.round}轮 · " else "") + g.time.drop(11).take(5).ifBlank { g.time },
+                                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 StatusPill(
-                                    when (g.status) { 2 -> "进行中"; 4 -> "已结束"; else -> "未开始" },
+                                    when (g.status) { 2 -> "直播中"; 4 -> "已结束"; else -> "未开始" },
                                     when (g.status) {
-                                        2 -> AppHomeFallback
-                                        4 -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        2 -> AppLiveRed
+                                        4 -> MaterialTheme.colorScheme.outline
                                         else -> MaterialTheme.colorScheme.primary
                                     },
                                 )
                             }
+                            Spacer(Modifier.height(12.dp))
+                            GameTeamLine(g.home, g.homeScore, g.status, homeTeam = true, win = g.status != 1 && g.homeScore > g.awayScore, logoUrl = resolveTeamLogo(teamLogos, g.home))
+                            Spacer(Modifier.height(8.dp))
+                            GameTeamLine(g.away, g.awayScore, g.status, homeTeam = false, win = g.status != 1 && g.awayScore > g.homeScore, logoUrl = resolveTeamLogo(teamLogos, g.away))
                             if (pv != null) {
-                                Spacer(Modifier.height(10.dp))
-                                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(12.dp))
                                 Row(
-                                    Modifier.fillMaxWidth().clickable { onPreview(g) },
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                        .clickable { onPreview(g) }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
                                         Icons.Outlined.Description, null,
                                         Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary,
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(6.dp))
                                     Text("赛前前瞻", fontSize = 12.sp, fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("场均对比 · 核心球员 · 上一场表现 · 近期缺阵",
+                                    Text("场均对比 · 核心球员 · 近期缺阵",
                                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f))
@@ -445,44 +560,86 @@ private fun GamePicker(
     }
 }
 
-/** 比分条：主队左（蓝）客队右（珊瑚），固定 主-客 顺序 */
+/** 今日赛程卡单行：色点 + 队名 + 右侧 21sp 等宽比分（未开赛显示 —） */
 @Composable
-private fun ScoreBar(s: MatchState) {
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            TeamScore(s.homeTeam, s.homeScore, homeColorOf(s), "主", Alignment.End)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${s.homeScore} - ${s.awayScore}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    if (s.status == 2) "Q${s.quarter} ${s.clock}" else if (s.status == 4) "已结束" else "未开始",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+private fun GameTeamLine(name: String, score: Int, status: Int, homeTeam: Boolean, win: Boolean, logoUrl: String = "") {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val baseColor = if (homeTeam) DefaultHomeColor else DefaultAwayColor
+        if (logoUrl.isNotBlank()) {
+            TeamBadge(logoUrl, if (homeTeam) "主" else "客", baseColor, size = 28.dp, corner = 9.dp,
+                fallbackBg = baseColor)
+        } else {
+            Box(
+                Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(baseColor.copy(alpha = 0.11f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (homeTeam) "主" else "客", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = baseColor)
             }
-            TeamScore(s.awayTeam, s.awayScore, awayColorOf(s), "客", Alignment.Start)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        if (status == 1 || status == 0) {
+            Text("—", fontSize = 19.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.outline)
+        } else {
+            Text(score.toString(), style = TnumStyle.copy(fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                color = if (win) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant))
+        }
+    }
+}
+
+/** 比分卡：左主队右客队，中央 44sp 等宽比分，未开赛显示 — : — */
+@Composable
+private fun ScoreBar(s: MatchState, logos: Map<String, String> = emptyMap()) {
+    AppCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ScoreTeamSide(s.homeTeam, homeColorOf(s), "主", Modifier.weight(1f), Alignment.Start, resolveTeamLogo(logos, s.homeTeam))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (s.status == 2 || s.status == 4) "${s.homeScore} : ${s.awayScore}" else "— : —",
+                        style = ScoreDisplayStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (s.status == 2) {
+                        StatusPill("直播中 · ${quarterShortLabel(s.quarter)} ${s.clock}", AppLiveRed)
+                    } else if (s.status == 4) {
+                        StatusPill("已结束 · 终场", MaterialTheme.colorScheme.outline)
+                    } else {
+                        StatusPill("未开始", MaterialTheme.colorScheme.primary)
+                    }
+                }
+                ScoreTeamSide(s.awayTeam, awayColorOf(s), "客", Modifier.weight(1f), Alignment.End, resolveTeamLogo(logos, s.awayTeam))
+            }
+            if (s.venue.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(s.venue, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+            }
         }
     }
 }
 
 @Composable
-private fun TeamScore(name: String, score: Int, color: Color, tag: String, align: Alignment.Horizontal) {
-    Column(horizontalAlignment = align) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (align == Alignment.Start) Text(name, fontSize = 13.sp)
-            Box(
-                Modifier.size(20.dp, 20.dp).background(color, RoundedCornerShape(4.dp)),
-                contentAlignment = Alignment.Center
-            ) { Text(tag, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            if (align == Alignment.End) Text(name, fontSize = 13.sp)
+private fun ScoreTeamSide(name: String, color: Color, tag: String, modifier: Modifier, align: Alignment.Horizontal, logoUrl: String = "") {
+    Column(modifier, horizontalAlignment = align) {
+        if (logoUrl.isNotBlank()) {
+            TeamBadge(logoUrl, tag, color, size = 48.dp, corner = 14.dp)
+        } else {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center) {
+                Text(tag, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
         }
-        Text(score.toString(), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = color)
+        Spacer(Modifier.height(6.dp))
+        Text(name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start)
     }
 }
 
@@ -490,13 +647,13 @@ private fun TeamScore(name: String, score: Int, color: Color, tag: String, align
 @Composable
 private fun FilterBar(side: Int?, cat: LogCategory?, vm: MainViewModel) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip("全部", side == null) { vm.setSideFilter(null) }
             FilterChip("主队", side == 1) { vm.setSideFilter(1) }
             FilterChip("客队", side == 2) { vm.setSideFilter(2) }
         }
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(null, LogCategory.SCORE, LogCategory.SUBSTITUTION, LogCategory.FOUL, LogCategory.TIMEOUT)
                 .forEach { c ->
                     FilterChip(
@@ -539,6 +696,9 @@ private fun LogList(vm: MainViewModel, s: MatchState, resetTick: Int) {
             listState.animateScrollToItem(0)
         }
     }
+    val logos by vm.teamLogos.collectAsState()
+    val hLogo = remember(logos, s.homeTeam) { resolveTeamLogo(logos, s.homeTeam) }
+    val aLogo = remember(logos, s.awayTeam) { resolveTeamLogo(logos, s.awayTeam) }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         state = listState,
@@ -546,7 +706,9 @@ private fun LogList(vm: MainViewModel, s: MatchState, resetTick: Int) {
     ) {
         val hc = homeColorOf(s)
         val ac = awayColorOf(s)
-        items(logs, key = { it.id }) { e -> LogItem(e, hc, ac) }
+        items(logs.distinctBy { it.id }, key = { it.id }) { e ->
+            LogItem(e, hc, ac, logoUrl = when (e.side) { 1 -> hLogo; 2 -> aLogo; else -> "" })
+        }
         if (logs.isEmpty()) {
             item { Text("暂无日志，开赛后自动更新", Modifier.padding(16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -555,7 +717,7 @@ private fun LogList(vm: MainViewModel, s: MatchState, resetTick: Int) {
 }
 
 @Composable
-private fun LogItem(e: LogEntry, home: Color = DefaultHomeColor, away: Color = DefaultAwayColor) {
+private fun LogItem(e: LogEntry, home: Color = DefaultHomeColor, away: Color = DefaultAwayColor, logoUrl: String = "") {
     val color = when (e.side) { 1 -> home; 2 -> away; else -> Color.Gray }
     val catLabel = when (e.category) {
         LogCategory.SCORE -> "得分"
@@ -565,23 +727,13 @@ private fun LogItem(e: LogEntry, home: Color = DefaultHomeColor, away: Color = D
         LogCategory.TIPOFF -> "跳球"
         LogCategory.OTHER -> "其他"
     }
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = noElevation(),
-    ) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(24.dp, 24.dp).background(color, RoundedCornerShape(4.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(if (e.side == 1) "主" else "客", color = Color.White,
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
+    AppCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+            TeamBadge(logoUrl, if (e.side == 1) "主" else "客", color, size = 26.dp, corner = 7.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Q${e.quarter} ${e.clock}", fontSize = 12.sp,
+                    Text("${quarterShortLabel(e.quarter)} ${e.clock}", fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(catLabel, fontSize = 12.sp, color = color, fontWeight = FontWeight.Medium)
                 }
@@ -612,14 +764,31 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
     val sortAsc by vm.statSortAsc.collectAsState()
     val dataSource by vm.dataSource.collectAsState()
     val previews by vm.previews.collectAsState()
+    val teamLogos by vm.teamLogos.collectAsState()
     // 排序结果必须在 Composable 作用域派生：以 sortKey/sortAsc 为 remember key，
     // 保证点击表头后状态一变就立即重算列表（放在 LazyColumn content lambda 里读 StateFlow.value 不会重组）
-    val homePlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtHome) {
-        vm.sortedStats(s.playerStats.filter { it.side == 1 }, s.onCourtHome)
+    // 统计范围：0 = 本场，>0 = 指定节次（单节数据来自贝泰 summary 分节数组）
+    var statQuarter by remember(s.scheduleId) { mutableStateOf(0) }
+    val availableQuarters = remember(s.quarterTeamStats, s.quarterPlayerStats) {
+        (s.quarterTeamStats.map { it.quarter } + s.quarterPlayerStats.map { it.quarter }).distinct().sorted()
     }
-    val awayPlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtAway) {
-        vm.sortedStats(s.playerStats.filter { it.side == 2 }, s.onCourtAway)
+    val activeQuarter = if (statQuarter == 0 || statQuarter in availableQuarters) statQuarter else 0
+    val quarterPlayers = remember(s.quarterPlayerStats, activeQuarter) {
+        if (activeQuarter == 0) emptyList()
+        else s.quarterPlayerStats.filter { it.quarter == activeQuarter }.map { it.toPlayerStat() }
     }
+    val homePlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtHome, activeQuarter, quarterPlayers) {
+        if (activeQuarter == 0) vm.sortedStats(s.playerStats.filter { it.side == 1 }, s.onCourtHome)
+        else vm.sortedStats(quarterPlayers.filter { it.side == 1 }, emptyList())
+    }
+    val awayPlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtAway, activeQuarter, quarterPlayers) {
+        if (activeQuarter == 0) vm.sortedStats(s.playerStats.filter { it.side == 2 }, s.onCourtAway)
+        else vm.sortedStats(quarterPlayers.filter { it.side == 2 }, emptyList())
+    }
+    val teamCompareRows = remember(s.teamCompare, s.quarterTeamStats, activeQuarter) {
+        if (activeQuarter == 0) s.teamCompare else quarterTeamCompare(s.quarterTeamStats, activeQuarter)
+    }
+    val scopeSuffix = if (activeQuarter == 0) "前五为场上" else "${quarterShortLabel(activeQuarter)} 单节"
     // 换上换下：贝泰模式直播中用 OnCourt 连续快照差分（与场上五人真值一致）；
     // 已结束场次没有快照序列，或官网模式，仍从官网 events 日志过滤。
     // 篮球是倒计时——时钟数字越小越晚发生（越"刚换"），故「节次降序 + 时钟升序」排
@@ -640,23 +809,58 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         item(key = "t_court") {
             SectionTitle(if (dataSource == SOURCE_BEITAI) "场上五人（贝泰实时）" else "场上五人（官网推导）")
         }
-        item(key = "court") { OnCourtCard(s) }
+        item(key = "court") { OnCourtCard(s, teamLogos) }
         if (substitutions.isNotEmpty()) {
-            item(key = "subs") { SubstitutionCard(substitutions, s, fromOnCourt) }
+            item(key = "subs") { SubstitutionCard(substitutions, s, fromOnCourt, teamLogos) }
         }
-        item(key = "t_home") { SectionTitle("球员数据 · 主队 ${s.homeTeam}（前五为场上）") }
-        if (homePlayers.isEmpty()) item(key = "home_empty") { EmptyHint("开赛后显示球员数据") }
-        else item(key = "home_table") { PlayerStatTable(homePlayers, homeColorOf(s), sortKey, sortAsc, vm) }
-        item(key = "t_away") { SectionTitle("球员数据 · 客队 ${s.awayTeam}（前五为场上）") }
-        if (awayPlayers.isEmpty()) item(key = "away_empty") { EmptyHint("开赛后显示球员数据") }
-        else item(key = "away_table") { PlayerStatTable(awayPlayers, awayColorOf(s), sortKey, sortAsc, vm) }
+        item(key = "t_scope") {
+            SectionTitle("球员与球队统计范围", note = if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节")
+        }
+        item(key = "scope") {
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip("本场", activeQuarter == 0) { statQuarter = 0 }
+                        availableQuarters.forEach { q ->
+                            FilterChip(quarterShortLabel(q), activeQuarter == q) { statQuarter = q }
+                        }
+                    }
+                    if (availableQuarters.isEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (dataSource == SOURCE_BEITAI) "开赛后即可按单节查看球员与球队统计"
+                            else "单节明细来自贝泰 summary，切换「贝泰」数据源后可按节查看",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "t_home") { SectionTitle("球员数据 · 主队 ${s.homeTeam}（$scopeSuffix）") }
+        if (homePlayers.isEmpty()) {
+            item(key = "home_empty") {
+                EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
+            }
+        } else item(key = "home_table") { PlayerStatTable(homePlayers, homeColorOf(s), sortKey, sortAsc, vm) }
+        item(key = "t_away") { SectionTitle("球员数据 · 客队 ${s.awayTeam}（$scopeSuffix）") }
+        if (awayPlayers.isEmpty()) {
+            item(key = "away_empty") {
+                EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
+            }
+        } else item(key = "away_table") { PlayerStatTable(awayPlayers, awayColorOf(s), sortKey, sortAsc, vm) }
         item(key = "hint") {
-            Text("点表头排序 · 表格可左右滑动查看全部数据", fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp))
+            Text(
+                if (activeQuarter == 0) "点表头排序 · 表格可左右滑动查看全部数据"
+                else "当前为${quarterShortLabel(activeQuarter)}单节数据（不含场上五人置顶） · 点表头排序",
+                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
-        item(key = "t_compare") { SectionTitle("球队数据对比（左主 / 右客）") }
-        item(key = "compare") { TeamCompareCard(s.teamCompare) }
+        item(key = "t_compare") {
+            SectionTitle(if (activeQuarter == 0) "球队数据对比（左主 / 右客）" else "球队数据对比（${quarterShortLabel(activeQuarter)} · 左主 / 右客）")
+        }
+        if (teamCompareRows.isEmpty()) item(key = "compare_empty") { EmptyHint("${quarterShortLabel(activeQuarter)} 暂无球队分节统计") }
+        else item(key = "compare") { TeamCompareCard(teamCompareRows) }
         if (dataSource == SOURCE_BEITAI && s.quarterTeamStats.isNotEmpty()) {
             item(key = "t_quarter") { SectionTitle("分节统计（贝泰）") }
             item(key = "quarter") { QuarterStatsCard(s) }
@@ -697,25 +901,22 @@ private fun SectionTitle(text: String, note: String? = null, barColor: Color = M
 
 /** 场上五人卡：主客分组，存疑球员加标记 */
 @Composable
-private fun OnCourtCard(s: MatchState) {
+private fun OnCourtCard(s: MatchState, logos: Map<String, String> = emptyMap()) {
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            OnCourtRow("主 ${s.homeTeam}", s.onCourtHome, homeColorOf(s), "主")
+            OnCourtRow(s.homeTeam, s.onCourtHome, homeColorOf(s), "主", resolveTeamLogo(logos, s.homeTeam))
             Spacer(Modifier.height(10.dp))
-            OnCourtRow("客 ${s.awayTeam}", s.onCourtAway, awayColorOf(s), "客")
+            OnCourtRow(s.awayTeam, s.onCourtAway, awayColorOf(s), "客", resolveTeamLogo(logos, s.awayTeam))
         }
     }
 }
 
 @Composable
-private fun OnCourtRow(label: String, players: List<CourtPlayer>, color: Color, tag: String) {
+private fun OnCourtRow(label: String, players: List<CourtPlayer>, color: Color, tag: String, logoUrl: String = "") {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(18.dp, 18.dp).background(color, RoundedCornerShape(3.dp)),
-                contentAlignment = Alignment.Center) {
-                Text(tag, color = Color.White, fontSize = 10.sp)
-            }
+            TeamBadge(logoUrl, tag, color, size = 20.dp, corner = 5.dp)
             Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = color)
         }
         Spacer(Modifier.height(6.dp))
@@ -766,7 +967,7 @@ private fun SubPlayerCell(name: String?, number: String, tint: Color) {
 
 /** 换上换下卡：最新在上，标注主客与节次时间；直播贝泰模式按场上五人差分 */
 @Composable
-private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: Boolean = false) {
+private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: Boolean = false, logos: Map<String, String> = emptyMap()) {
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically,
@@ -785,13 +986,13 @@ private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: B
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Box(Modifier.size(18.dp, 18.dp).background(sideColor, RoundedCornerShape(3.dp)),
-                        contentAlignment = Alignment.Center) {
-                        Text(sideTag, color = Color.White, fontSize = 9.sp)
-                    }
-                    Text("Q${e.quarter} ${e.clock}", fontSize = 10.sp,
+                    TeamBadge(
+                        resolveTeamLogo(logos, if (e.side == 1) s.homeTeam else s.awayTeam),
+                        sideTag, sideColor, size = 20.dp, corner = 5.dp,
+                    )
+                    Text("${quarterShortLabel(e.quarter)} ${e.clock}", fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(46.dp))
+                        modifier = Modifier.width(58.dp))
                     Spacer(Modifier.width(6.dp))
                     SubPlayerCell(e.substitutionOut, subNumber(e.substitutionOut, e.side, s), WarnColor)
                     Text("↓", fontSize = 12.sp, color = WarnColor)
@@ -821,8 +1022,8 @@ private fun PlayerStatTable(
         Column {
             // 球队色顶部细条
             Box(Modifier.fillMaxWidth().height(3.dp).background(teamColor))
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                // 固定区：号码 + 姓名
+            Row {
+                // 固定区：号码 + 姓名（不随数据列横滑）
                 Column {
                     Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
                         TableHeadCell("号", "number", numW, sortKey, sortAsc) { vm.sortByStat("number") }
@@ -830,8 +1031,8 @@ private fun PlayerStatTable(
                     }
                     players.forEach { p -> PlayerFixedCells(p, numW, nameW) }
                 }
-                // 滚动区：数据列
-                Column {
+                // 滚动区：数据列（表头与数据行共享同一横向滚动状态，列始终对齐）
+                Column(Modifier.horizontalScroll(rememberScrollState())) {
                     Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
                         TableHeadCell("得分", "points", cellW, sortKey, sortAsc) { vm.sortByStat("points") }
                         TableHeadCell("篮板", "rebounds", cellW, sortKey, sortAsc) { vm.sortByStat("rebounds") }
@@ -910,27 +1111,64 @@ private fun TableHeadCell(
 @Composable
 private fun TableDataCell(text: String, w: androidx.compose.ui.unit.Dp) {
     // 单层 Text 居中：省掉 Box 容器，20 行 × 11 列 = 少 220 个 composable 节点
-    Text(text, fontSize = 12.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.width(w))
+    Text(text, style = TnumStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface),
+        textAlign = TextAlign.Center, modifier = Modifier.width(w))
 }
 
 @Composable
 private fun TeamCompareCard(rows: List<TeamCompare>) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     AppCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            rows.forEach { r ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(r.label, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${r.home} / ${r.away}", fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.padding(14.dp)) {
+            rows.forEachIndexed { idx, r ->
+                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                val hv = r.home.replace("%", "").trim().toFloatOrNull()
+                val av = r.away.replace("%", "").trim().toFloatOrNull()
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.home, style = TnumStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            color = if (hv != null && av != null && hv > av) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface))
+                        Text(r.label, fontSize = 12.sp, color = muted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                        Text(r.away, style = TnumStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            color = if (hv != null && av != null && av > hv) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface))
+                    }
+                    if (hv != null && av != null && hv + av > 0f) {
+                        Spacer(Modifier.height(5.dp))
+                        Row(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Box(Modifier.weight(hv.coerceAtLeast(0.5f)).fillMaxSize().background(DefaultHomeColor))
+                            Box(Modifier.weight(av.coerceAtLeast(0.5f)).fillMaxSize().background(DefaultAwayColor))
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private fun quarterShortLabel(q: Int): String = if (q <= 4) "Q$q" else "OT${q - 4}"
+
+/** 指定节次的球队 14 项对比（与贝泰本场 liveTeamStats 指标行保持一致） */
+private fun quarterTeamCompare(list: List<QuarterTeamStat>, q: Int): List<TeamCompare> {
+    val h = list.firstOrNull { it.quarter == q && it.side == 1 } ?: return emptyList()
+    val a = list.firstOrNull { it.quarter == q && it.side == 2 } ?: return emptyList()
+    fun pct(m: Int, at: Int) = if (at > 0) "${m * 100 / at}%" else "—"
+    fun row(label: String, hv: Int, av: Int) = TeamCompare(label, hv.toString(), av.toString())
+    return listOf(
+        TeamCompare("得分", h.points.toString(), a.points.toString()),
+        TeamCompare("投篮命中率", pct(h.fgMade, h.fgAttempt), pct(a.fgMade, a.fgAttempt)),
+        TeamCompare("三分命中率", pct(h.tpMade, h.tpAttempt), pct(a.tpMade, a.tpAttempt)),
+        TeamCompare("罚球命中率", pct(h.ftMade, h.ftAttempt), pct(a.ftMade, a.ftAttempt)),
+        row("篮板", h.rebounds, a.rebounds),
+        row("助攻", h.assists, a.assists),
+        row("失误", h.turnovers, a.turnovers),
+        row("抢断", h.steals, a.steals),
+        row("盖帽", h.blocks, a.blocks),
+        row("犯规", h.fouls, a.fouls),
+        row("快攻得分", h.fastBreakPoints, a.fastBreakPoints),
+        row("二次进攻", h.secondChancePoints, a.secondChancePoints),
+        row("失误得分", h.pointsOffTurnovers, a.pointsOffTurnovers),
+        row("最大领先", h.biggestLead, a.biggestLead),
+    )
 }
 
 /** 分节统计卡：球队每节指标对比 + 球员单节得分 TOP3（贝泰 summary 分节数组） */
@@ -969,33 +1207,35 @@ private fun QuarterStatsCard(s: MatchState) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 teamMetrics.forEachIndexed { i, (label, _) ->
                     FilterChip(label, metricIdx == i) { metricIdx = i }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("节次", fontSize = 11.sp, color = muted, modifier = Modifier.width(44.dp))
-                quarters.forEach { q ->
-                    Text("Q$q", fontSize = 11.sp, fontWeight = FontWeight.Medium,
+            Column(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("节次", fontSize = 11.sp, color = muted, modifier = Modifier.width(44.dp))
+                    quarters.forEach { q ->
+                        Text(quarterShortLabel(q), fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+                    }
+                    Text("合计", fontSize = 11.sp, fontWeight = FontWeight.Medium,
                         modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
                 }
-                Text("合计", fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+                QuarterStatLine("主队", homeColorOf(s), homeByQ, quarters)
+                QuarterStatLine("客队", awayColorOf(s), awayByQ, quarters)
+                QuarterStatLine("分差", muted, diffByQ, quarters, diff = true)
             }
-            QuarterStatLine("主队", homeColorOf(s), homeByQ, quarters)
-            QuarterStatLine("客队", awayColorOf(s), awayByQ, quarters)
-            QuarterStatLine("分差", muted, diffByQ, quarters, diff = true)
             if (s.quarterPlayerStats.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(6.dp))
                 Text("球员单节得分 TOP3", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = muted)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     quarters.forEach { q ->
-                        FilterChip("Q$q", playerQ == q) { selectedQ = q }
+                        FilterChip(quarterShortLabel(q), playerQ == q) { selectedQ = q }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -1047,15 +1287,18 @@ private fun ShotChartCard(s: MatchState) {
     val courtLine = MaterialTheme.colorScheme.outlineVariant
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip("全部", sideFilter == 0) { sideFilter = 0 }
                 FilterChip("主队", sideFilter == 1) { sideFilter = 1 }
                 FilterChip("客队", sideFilter == 2) { sideFilter = 2 }
             }
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 1, 2, 3, 4, 5).forEach { q ->
-                    FilterChip(if (q == 0) "全部节" else "Q$q", qFilter == q) { qFilter = q }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val shotQuarters = remember(s.shotPoints) {
+                    s.shotPoints.map { it.quarter }.filter { it > 0 }.distinct().sorted()
+                }
+                (listOf(0) + shotQuarters).forEach { q ->
+                    FilterChip(if (q == 0) "全部节" else quarterShortLabel(q), qFilter == q) { qFilter = q }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1238,7 +1481,7 @@ private fun HistoryScreen(vm: MainViewModel, resetTick: Int) {
         }
         Spacer(Modifier.height(12.dp))
         if (label.isNotBlank()) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = DefaultHomeColor)
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
         if (loading && games.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -1259,16 +1502,21 @@ private fun HistoryScreen(vm: MainViewModel, resetTick: Int) {
                                 Text("第${g.round}轮 · ${g.time}", fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            val live = g.status != 4
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (g.status == 4 || g.status == 2) {
+                                    Text(
+                                        "${g.homeScore}:${g.awayScore}  ",
+                                        style = TnumStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
+                                    )
+                                }
                                 Text(
-                                    if (live) "直播" else "回看", fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (live) Color(0xFFD32F2F) else DefaultHomeColor,
+                                    when (g.status) { 4 -> "回看"; 2 -> "直播"; else -> "未开赛" },
+                                    fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                    color = when (g.status) { 2 -> AppLiveRed; 4 -> MaterialTheme.colorScheme.outline; else -> MaterialTheme.colorScheme.primary },
                                 )
                                 Icon(
                                     Icons.Outlined.ChevronRight, null, Modifier.size(14.dp),
-                                    tint = if (live) Color(0xFFD32F2F) else DefaultHomeColor,
+                                    tint = MaterialTheme.colorScheme.outline,
                                 )
                             }
                         }
@@ -1771,11 +2019,11 @@ private fun CareerStatsTable(stats: List<PlayerSeasonStat>, cardColor: Color) {
     val yearW = 52.dp
     val teamW = 84.dp
     val cellW = 48.dp
-    val columns = listOf("场", "分", "板", "助", "断", "帽", "投%", "三%", "罚%", "分/场")
+    val columns = listOf("场", "分", "板", "助", "断", "帽", "投%", "三%", "罚%", "分钟")
     val totalW = yearW + teamW + cellW * columns.size
     val headStyle = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-    val cellStyle = TextStyle(fontSize = 11.sp, textAlign = TextAlign.Center)
+    val cellStyle = TextStyle(fontSize = 11.sp, textAlign = TextAlign.Center, fontFeatureSettings = "tnum")
     val maxSeason = stats.maxOfOrNull { it.season }
 
     Column(

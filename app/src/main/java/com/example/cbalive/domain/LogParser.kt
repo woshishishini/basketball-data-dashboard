@@ -96,6 +96,9 @@ object LogParser {
         points = if (o.has("points")) o.optInt("points") else null,
         substitutionIn = if (o.has("subIn")) o.optString("subIn") else null,
         substitutionOut = if (o.has("subOut")) o.optString("subOut") else null,
+        players = o.optJSONArray("players")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }
+        } ?: emptyList(),
         side = o.optInt("side", 1),
     )
 }

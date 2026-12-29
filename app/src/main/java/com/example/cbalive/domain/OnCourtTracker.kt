@@ -39,10 +39,14 @@ object OnCourtTracker {
     /** 从技术统计数组构建 CourtPlayer 列表（全队） */
     private fun rosterOf(arr: JSONArray?): List<CourtPlayer> {
         if (arr == null) return emptyList()
-        return (0 until arr.length()).map { i ->
+        return (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
+            val rawAlias = o.optString("cnAlias")
+            val name = (if (rawAlias.isBlank() || rawAlias.equals("null", true)) o.optString("cnName") else rawAlias).trim()
+            // 官网会返回字面量 "null" 和「团队篮板/失误」汇总行，均不是球员
+            if (name.isBlank() || name.equals("null", true) || name.contains("团队")) return@mapNotNull null
             CourtPlayer(
-                name = o.optString("cnAlias").ifBlank { o.optString("cnName") },
+                name = name,
                 number = o.optString("number"),
                 playerId = o.optLong("playerId", 0).takeIf { it != 0L },
                 points = o.optInt("points"),
@@ -67,15 +71,17 @@ object OnCourtTracker {
             if (arr == null) return mutableListOf()
             return (0 until arr.length())
                 .filter { arr.getJSONObject(it).optInt("gameStart") == 1 }
-                .take(5)
-                .map { i ->
+                .mapNotNull { i ->
                     val o = arr.getJSONObject(i)
+                    val rawAlias = o.optString("cnAlias")
+                    val name = (if (rawAlias.isBlank() || rawAlias.equals("null", true)) o.optString("cnName") else rawAlias).trim()
+                    if (name.isBlank() || name.equals("null", true) || name.contains("团队")) return@mapNotNull null
                     CourtPlayer(
-                        name = o.optString("cnAlias"),
+                        name = name,
                         number = o.optString("number"),
                         playerId = o.optLong("playerId", 0).takeIf { it != 0L },
                     )
-                }.toMutableList()
+                }.take(5).toMutableList()
         }
         val onCourt = mapOf(
             1 to starters(boxscore.optJSONArray("homeCounts")),
@@ -107,10 +113,13 @@ object OnCourtTracker {
                 }
             }
             val incoming = namebook.getValue(side)[inn]
+                ?: roster.firstOrNull { it.name == inn || findPlayer(listOf(it), inn) != null }
             target[idx] = CourtPlayer(
-                name = inn,
+                name = incoming?.name ?: inn,
                 number = incoming?.number ?: "",
                 playerId = incoming?.playerId,
+                points = incoming?.points ?: 0,
+                fouls = incoming?.fouls ?: 0,
                 uncertain = incoming == null,
             )
         }

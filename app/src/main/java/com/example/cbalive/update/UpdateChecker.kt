@@ -2,7 +2,10 @@ package com.example.cbalive.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.cbalive.BuildConfig
@@ -12,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** GitHub Release 解析出的更新信息 */
@@ -106,11 +110,12 @@ object UpdateChecker {
         return@withContext CheckResult.Failed("直连与镜像均失败：$lastError")
     }
 
-    /** 从 tag 解析 versionCode：v0.4.0(4) → 4；v3 → 3；3 → 3 */
+    /** 从 tag 解析 versionCode：v0.4.0(4) → 4；v3 → 3；3 → 3；纯 v0.4.0 无括号序号时返回 null（不把 0 当 versionCode） */
     private fun parseVersionCode(tag: String): Int? {
-        val inParen = Regex("\\((\\d+)\\)").find(tag)?.groupValues?.get(1)?.toIntOrNull()
-        if (inParen != null) return inParen
-        return Regex("(\\d+)").find(tag)?.groupValues?.get(1)?.toIntOrNull()
+        val t = tag.trim()
+        val inParen = Regex("\\((\\d+)\\)").find(t)?.groupValues?.get(1)?.toIntOrNull()
+        if (inParen != null && inParen > 0) return inParen
+        return Regex("^v?(\\d+)$").find(t)?.groupValues?.get(1)?.toIntOrNull()
     }
 
     /** 下载 APK 到 cacheDir；按给定顺序尝试每个源，全部失败返回 null */
@@ -149,6 +154,15 @@ object UpdateChecker {
                         file.delete()
                         return@use
                     }
+                    // 校验包名与签名证书与当前已安装应用一致，防止镜像篡改/错包
+                    val reject = verifyApk(context, file)
+                    if (reject != null) {
+                        Log.w(TAG, "download verify reject $url -> $reject")
+                        file.delete()
+                        lastVerifyError = reject
+                        return@use
+                    }
+                    lastVerifyError = null
                     Log.d(TAG, "download ok $url -> ${file.length()} bytes")
                     return@withContext file
                 }
@@ -160,20 +174,89 @@ object UpdateChecker {
         null
     }
 
+    @Volatile
+    var lastVerifyError: String? = null
+        private set
+
+    private fun signerDigests(pm: PackageManager, pkg: String, archive: android.content.pm.PackageInfo?): List<String> {
+        val info = archive ?: pm.getPackageInfo(pkg, signingFlags())
+        val certs: List<android.content.pm.Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.toList() ?: emptyList()
+        } else {
+            @Suppress("DEPRECATION")
+            (info.signatures?.toList() ?: emptyList())
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return certs.map { cert ->
+            md.digest(cert.toByteArray()).joinToString("") { b -> "%02x".format(b) }
+        }.sorted()
+    }
+
+    private fun signingFlags(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            PackageManager.GET_SIGNING_CERTIFICATES
+        else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+
+    /** 校验下载 APK：包名一致 + 签名证书 SHA-256 与已安装版本一致；返回 null 表示通过 */
+    private fun verifyApk(context: Context, file: File): String? {
+        return try {
+            val pm = context.packageManager
+            val archive = pm.getPackageArchiveInfo(file.absolutePath, signingFlags())
+                ?: return "文件不是有效的 APK 安装包"
+            if (archive.packageName != context.packageName) {
+                return "安装包包名不符（${archive.packageName}）"
+            }
+            val local = signerDigests(pm, context.packageName, null)
+            val remote = signerDigests(pm, context.packageName, archive)
+            if (local.isEmpty() || remote.isEmpty() || local != remote) {
+                "签名证书与当前安装版本不一致，已拦截"
+            } else null
+        } catch (e: Exception) {
+            "APK 校验失败：${e.javaClass.simpleName}"
+        }
+    }
+
     /** 单 URL 下载（兼容旧调用） */
     suspend fun download(context: Context, url: String, onProgress: (Int) -> Unit): File? =
         download(context, listOf(url), onProgress)
 
-    /** 调起系统安装器（需用户确认）。FileProvider 授权临时读权限。 */
-    fun install(context: Context, apk: File) {
-        val uri: Uri = FileProvider.getUriForFile(
-            context, "${context.packageName}.fileprovider", apk
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * 调起系统安装器（需用户确认）。FileProvider 授权临时读权限。
+     * 返回 null = 已正常调起安装器；返回非 null = 未能调起（含未授权/异常），message 供 UI Toast 提示。
+     */
+    fun install(context: Context, apk: File): String? {
+        if (!apk.exists()) return "安装包不存在，请重新下载"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            return try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(permIntent)
+                "请先允许「CBA赛场数据」安装未知来源应用，授权后返回重新下载安装"
+            } catch (e: Exception) {
+                "未授权安装未知来源应用，请到系统设置中手动开启"
+            }
         }
-        context.startActivity(intent)
+        return try {
+            val uri: Uri = FileProvider.getUriForFile(
+                context, "${context.packageName}.fileprovider", apk
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "install launch fail: ${e.message}")
+            "无法打开系统安装器：${e.javaClass.simpleName}"
+        }
     }
 }

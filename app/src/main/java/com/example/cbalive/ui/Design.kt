@@ -3,7 +3,6 @@ package com.example.cbalive.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,93 +16,145 @@ import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 统一设计语言（2026-12-28 UI 统一改版）：
- *  - 全 App 一套 lightColorScheme + Shapes，Material 3 扁平风：卡片用浅色调容器、零阴影、圆角 14dp
- *  - 区块标题统一「色条 + 标题 + 右侧注记」（与赛前前瞻页同款）
- *  - 状态/标签统一胶囊（Pill），少用 emoji，图标用 Material Outlined 线条图标
+ * 统一设计语言 v2.1「本色聚焦」（2026-12-29）：
+ *  - 品牌主色竞技红 #C8102E；浅色 = 冷灰白底 + 纯白卡，深色 = #0B0C10 底 + #151721 卡
+ *  - 圆角：卡片 medium(20dp)、Hero/大容器 large(24dp)；卡片零阴影
+ *  - 数字统一 tnum 等宽；禁止卡片级渐变与黑白反色块
  */
 
-// ---------------- 语义色（全局共用；前瞻页 Pv* 与此对应） ----------------
+// ---------------- 语义色（支持 @Composable 读取时随深浅主题自动调整） ----------------
 
-/** 胜（绿） */
-val AppWin = Color(0xFF0E7A46)
+/** 判断当前主题是否深色（按背景亮度） */
+private val isDarkSurface: Boolean
+    @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+/** 胜（绿）：深色下提亮保证对比度 */
+val AppWin: Color
+    @Composable get() = if (isDarkSurface) Color(0xFF34C77B) else Color(0xFF0E7A46)
 /** 负 / 险（暖橙） */
-val AppLose = Color(0xFF9A5A00)
+val AppLose: Color
+    @Composable get() = if (isDarkSurface) Color(0xFFF5A623) else Color(0xFF9A5A00)
 /** 警示（推断、伤停、存疑） */
-val AppWarn = Color(0xFFB26A00)
+val AppWarn: Color
+    @Composable get() = if (isDarkSurface) Color(0xFFF5A623) else Color(0xFFB26A00)
 /** 缺省主客色：球衣色数据缺失时回退「主红客蓝」（用户规则） */
 val AppHomeFallback = Color(0xFFC62828)
 val AppAwayFallback = Color(0xFF1565C0)
+/** 直播中 / 错误红 */
+val AppLiveRed = Color(0xFFD32F2F)
+
+// ---------------- 字阶与数字等宽 ----------------
+
+/** 等宽数字样式：统计表、比分、时间列强制使用，轮询刷新不跳动 */
+val TnumStyle = TextStyle(fontFeatureSettings = "tnum")
+
+val ScoreDisplayStyle = TextStyle(fontSize = 44.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+val MetricNumStyle = TextStyle(fontSize = 21.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
 
 // ---------------- 主题 ----------------
 
+/** 品牌红浅色主题：背景 #F5F6FA，卡片纯白 #FFFFFF，内嵌层 #F7F8FA */
 val CbaLightColors = lightColorScheme(
-    primary = Color(0xFF6750A4),
+    primary = Color(0xFFC8102E),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFEADDFF),
-    onPrimaryContainer = Color(0xFF21005D),
-    secondary = Color(0xFF625B71),
-    secondaryContainer = Color(0xFFE8DEF8),
-    onSecondaryContainer = Color(0xFF1D192B),
-    tertiary = Color(0xFF7D5260),
-    background = Color(0xFFFBF9FE),
-    onBackground = Color(0xFF1C1B1F),
-    surface = Color(0xFFFEF7FF),
-    onSurface = Color(0xFF1C1B1F),
-    surfaceVariant = Color(0xFFE7E0EC),
-    onSurfaceVariant = Color(0xFF49454F),
-    surfaceContainerLow = Color(0xFFF7F2FA),
+    primaryContainer = Color(0xFFF5E6E8),
+    onPrimaryContainer = Color(0xFFC8102E),
+    secondary = Color(0xFF4A4E5A),
+    secondaryContainer = Color(0xFFEDF0F7),
+    onSecondaryContainer = Color(0xFF1C1F26),
+    tertiary = Color(0xFF2B5BFF),
+    background = Color(0xFFF5F6FA),
+    onBackground = Color(0xFF111318),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF111318),
+    surfaceVariant = Color(0xFFF1F2F6),
+    onSurfaceVariant = Color(0xFF6E7380),
+    surfaceContainerLow = Color(0xFFF7F8FA),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    outline = Color(0xFF79747E),
-    outlineVariant = Color(0xFFCAC4D0),
-    error = Color(0xFFB3261E),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFF1F2F6),
+    outline = Color(0xFF8A8F9B),
+    outlineVariant = Color(0xFFE8EAF0),
+    error = Color(0xFFC8102E),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFF9DEDC),
-    onErrorContainer = Color(0xFF410E0B),
+    errorContainer = Color(0xFFF5E6E8),
+    onErrorContainer = Color(0xFF8F0F24),
+)
+
+/** 夜场深色主题：背景 #0B0C10，卡片 #151721，内嵌层 #1C1E29（不做反色跳色块） */
+val CbaDarkColors = darkColorScheme(
+    primary = Color(0xFFC8102E),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF3A141B),
+    onPrimaryContainer = Color(0xFFFF8A95),
+    secondary = Color(0xFFA6ABB8),
+    secondaryContainer = Color(0xFF232634),
+    onSecondaryContainer = Color(0xFFE6E8F0),
+    tertiary = Color(0xFF7EA4FF),
+    background = Color(0xFF0B0C10),
+    onBackground = Color(0xFFF4F5F8),
+    surface = Color(0xFF151721),
+    onSurface = Color(0xFFF4F5F8),
+    surfaceVariant = Color(0xFF232634),
+    onSurfaceVariant = Color(0xFF9498A6),
+    surfaceContainerLow = Color(0xFF1C1E29),
+    surfaceContainerLowest = Color(0xFF151721),
+    surfaceContainer = Color(0xFF151721),
+    surfaceContainerHigh = Color(0xFF232634),
+    outline = Color(0xFF8E93A2),
+    outlineVariant = Color(0xFF262936),
+    error = Color(0xFFFF6B7E),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFF3A141B),
+    onErrorContainer = Color(0xFFFFB3BC),
 )
 
 val CbaShapes = androidx.compose.material3.Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
 
 // ---------------- 卡片 ----------------
 
-/** 统一卡片：浅色调容器 + 零阴影，圆角走主题 medium(14dp)；onClick 时为可点击卡片 */
+/** 统一卡片：纯白（深色 #151721）+ 零阴影 + 20dp 圆角；onClick 时为可点击卡片 */
 @Composable
 fun AppCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors: CardColors = CardDefaults.cardColors(containerColor = containerColor)
+    val shape = RoundedCornerShape(20.dp)
     if (onClick != null) {
-        Card(modifier = modifier, onClick = onClick, colors = colors,
+        Card(modifier = modifier, onClick = onClick, shape = shape, colors = colors,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp), content = content)
     } else {
-        Card(modifier = modifier, colors = colors,
+        Card(modifier = modifier, shape = shape, colors = colors,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp), content = content)
     }
 }
 
 // ---------------- 区块标题 ----------------
 
-/** 区块标题：左侧色条 + 标题 +（可选）右侧注记，与赛前前瞻页同一语言 */
+/** 区块标题：左侧色条 + 标题 +（可选）右侧注记 */
 @Composable
 fun SectionHeader(
     title: String,
@@ -116,13 +167,13 @@ fun SectionHeader(
     ) {
         Box(
             Modifier
-                .width(3.5.dp)
-                .height(14.dp)
+                .width(4.dp)
+                .height(15.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(barColor)
         )
-        Spacer(Modifier.width(7.dp))
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         if (!note.isNullOrBlank()) {
             Spacer(Modifier.width(8.dp))
             Text(
@@ -138,20 +189,21 @@ fun SectionHeader(
 
 // ---------------- 胶囊 ----------------
 
-/** 统一状态胶囊：浅色底 + 同色文字（胜负、进行中、伤停、并列等） */
+/** 统一状态胶囊：浅色底 + 同色文字（深色底 alpha 自动加大保证可辨） */
 @Composable
 fun StatusPill(
     text: String,
     color: Color,
     containerAlpha: Float = 0.12f,
 ) {
+    val alpha = if (isDarkSurface) maxOf(containerAlpha, 0.20f) else containerAlpha
     Box(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(color.copy(alpha = containerAlpha))
-            .padding(horizontal = 8.dp, vertical = 2.5.dp)
+            .background(color.copy(alpha = alpha))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        Text(text, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = color)
+        Text(text, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
     }
 }
 

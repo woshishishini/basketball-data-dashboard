@@ -1,6 +1,6 @@
 # Basketball Data Dashboard · 当前框架总览
 
-> 以本机工作区（基于 0.5.4，线上已发布 v0.5.0(7)）为准整理（2026-12-28）。
+> 以本机工作区（0.6.3(16)，对应线上 Release v0.6.3(16)）为准整理（2026-12-29 更新）。
 > `DESIGN.md` 是按时间累加的变更流水账；本文只描述**现在**的架构，用于接手和改版。
 
 ---
@@ -13,12 +13,13 @@
 |---|---|
 | 包名 | `com.example.cbalive` |
 | 编译 / 最低 | compileSdk 36 / minSdk 26 / targetSdk 36 / Java 17 |
-| 当前版本 | `versionCode = 11`，`versionName = 0.5.4`（线上最新 `v0.5.0(7)`；0.5.4 本地待发） |
+| 当前版本 | `versionCode = 16`，`versionName = 0.6.3`（线上最新 `v0.6.3(16)`） |
 | UI | Jetpack Compose（Compose BOM 2024.09.03、Material3 + Material pullrefresh） |
 | 架构 | 单 Activity + 单 ViewModel + StateFlow 单向数据流 |
 | 网络 | OkHttp 4.12（官网 AES 解密 / 贝泰明文 JSON） |
 | 图片 | Coil 2.6（队徽、球员照片） |
-| 本地存储 | Room 2.7（离线日志、赛前背景）+ SharedPreferences（`cba_settings.xml`） |
+| 本地存储 | Room 2.7（离线日志事务 `replaceLogs`、赛前背景）+ SharedPreferences（`cba_settings.xml` 含 `theme_mode` 主题） |
+| UI 设计规范 | v2.1「场边焦点 · 本色聚焦」（`UI_DESIGN_SYSTEM_V2.md`）：浅色 #F5F6FA 底+纯白卡，深色 #0B0C10 底+#151721 卡，品牌红 #C8102E 选中态，禁渐变/禁反色卡 |
 | 构建 | Gradle 8.9 Wrapper，`./gradlew assembleDebug`；`gradle.properties` 已开配置缓存 + 构建缓存（无改动构建 15s） |
 
 ---
