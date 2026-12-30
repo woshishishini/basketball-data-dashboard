@@ -497,3 +497,4 @@ const val SCREEN_TEAMS = 2
 const val SCREEN_MATCH = 3
 const val SCREEN_PLAYER = 4
 const val SCREEN_PREVIEW = 5
+const val SCREEN_LINEUP = 6

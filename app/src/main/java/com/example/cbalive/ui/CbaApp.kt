@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -114,16 +117,48 @@ fun CbaApp(vm: MainViewModel) {
     val themeMode by vm.themeMode.collectAsState()
     val previewInsight by vm.previewInsight.collectAsState()
     val teamLogos by vm.teamLogos.collectAsState()
+    val lineupGame by vm.lineupGame.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
     var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
     fun tapTab(key: Int) {
         resetTicks = resetTicks + (key to (resetTicks[key] ?: 0) + 1)
     }
+    fun matchTabResetKey(page: Int) = when (page) {
+        0 -> TAB_RESET_MATCH_LOG
+        1 -> TAB_RESET_MATCH_COURT
+        else -> TAB_RESET_MATCH_STATS
+    }
 
-    // 手势/物理返回：前瞻回来源页、子页面回上一层，顶层 tab 交给系统退出
-    BackHandler(enabled = screen == SCREEN_PREVIEW || screen == SCREEN_MATCH || screen == SCREEN_PLAYER
-        || (screen == SCREEN_TEAMS && selectedTeam != null)) {
+    // 主界面底部 3 Tab 与比赛详情 3 Tab 均支持左右滑动切换：
+    // 点击 Tab 只改 ViewModel 的 screen/tab，由 LaunchedEffect 驱动 Pager 动画；
+    // 滑动结束后 settledPage 同步回 ViewModel，双向不抖动。
+    val rootPager = rememberPagerState(initialPage = screen.coerceIn(0, 2), pageCount = { 3 })
+    val matchPager = rememberPagerState(initialPage = tab.coerceIn(0, 2), pageCount = { 3 })
+    LaunchedEffect(screen) {
+        if (screen in 0..2 && rootPager.currentPage != screen) rootPager.animateScrollToPage(screen)
+    }
+    LaunchedEffect(rootPager.settledPage) {
+        val p = rootPager.settledPage
+        if (screen in 0..2 && p != screen) {
+            vm.navigate(p)
+            tapTab(p)
+        }
+    }
+    LaunchedEffect(tab) {
+        if (matchPager.currentPage != tab) matchPager.animateScrollToPage(tab)
+    }
+    LaunchedEffect(matchPager.settledPage) {
+        val p = matchPager.settledPage
+        if (p != tab) {
+            vm.setTab(p)
+            tapTab(matchTabResetKey(p))
+        }
+    }
+
+    // 手势/物理返回：前瞻/名单回来源页、子页面回上一层，顶层 tab 交给系统退出
+    BackHandler(enabled = screen == SCREEN_PREVIEW || screen == SCREEN_LINEUP || screen == SCREEN_MATCH
+        || screen == SCREEN_PLAYER || (screen == SCREEN_TEAMS && selectedTeam != null)) {
         vm.onBack()
     }
 
@@ -159,6 +194,30 @@ fun CbaApp(vm: MainViewModel) {
                         }
                     },
                 )
+            } else if (screen == SCREEN_LINEUP) {
+                // 两队12人名单页独立顶栏：左上角返回与系统返回手势共用 closeLineup()
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    title = {
+                        Column {
+                            Text("上场球员名单", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            if (lineupGame != null) {
+                                Text("${lineupGame!!.home} vs ${lineupGame!!.away}",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { vm.closeLineup() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { vm.reloadLineup() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "刷新名单")
+                        }
+                    },
+                )
             } else if (screen != SCREEN_PLAYER) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -186,7 +245,8 @@ fun CbaApp(vm: MainViewModel) {
             }
         },
         bottomBar = {
-            if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW) {
+            if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW
+                && screen != SCREEN_LINEUP) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
@@ -199,21 +259,21 @@ fun CbaApp(vm: MainViewModel) {
                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     NavigationBarItem(
-                        selected = screen == SCREEN_TODAY,
+                        selected = rootPager.currentPage == SCREEN_TODAY,
                         onClick = { vm.navigate(SCREEN_TODAY); tapTab(SCREEN_TODAY) },
                         icon = { Icon(Icons.Outlined.Event, null, Modifier.size(22.dp)) },
                         label = { Text("今日", fontSize = 11.sp) },
                         colors = itemColors,
                     )
                     NavigationBarItem(
-                        selected = screen == SCREEN_HISTORY,
+                        selected = rootPager.currentPage == SCREEN_HISTORY,
                         onClick = { vm.navigate(SCREEN_HISTORY); tapTab(SCREEN_HISTORY) },
                         icon = { Icon(Icons.Outlined.History, null, Modifier.size(22.dp)) },
                         label = { Text("历史", fontSize = 11.sp) },
                         colors = itemColors,
                     )
                     NavigationBarItem(
-                        selected = screen == SCREEN_TEAMS,
+                        selected = rootPager.currentPage == SCREEN_TEAMS,
                         onClick = { vm.onTeamsTabClick(); tapTab(SCREEN_TEAMS) },
                         icon = { Icon(Icons.Outlined.Groups, null, Modifier.size(22.dp)) },
                         label = { Text("球队", fontSize = 11.sp) },
@@ -236,14 +296,22 @@ fun CbaApp(vm: MainViewModel) {
             )
             Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
                 when (screen) {
-                    SCREEN_TODAY -> GamePicker(schedules, previews, loading,
-                        lineups = lineups,
-                        teamLogos = teamLogos,
-                        resetTick = resetTicks[SCREEN_TODAY] ?: 0,
-                        onPick = { vm.loadMatch(it) },
-                        onPreview = { vm.openPreview(it) })
-                    SCREEN_HISTORY -> HistoryScreen(vm, resetTicks[SCREEN_HISTORY] ?: 0)
-                    SCREEN_TEAMS -> TeamsScreen(vm, resetTicks[SCREEN_TEAMS] ?: 0)
+                    SCREEN_TODAY, SCREEN_HISTORY, SCREEN_TEAMS -> {
+                        HorizontalPager(state = rootPager, modifier = Modifier.fillMaxSize()) { page ->
+                            when (page) {
+                                SCREEN_TODAY -> GamePicker(schedules, previews, loading,
+                                    lineups = lineups,
+                                    teamLogos = teamLogos,
+                                    resetTick = resetTicks[SCREEN_TODAY] ?: 0,
+                                    onPick = { vm.loadMatch(it) },
+                                    onPreview = { vm.openPreview(it) },
+                                    onLineup = { vm.openLineup(it) })
+                                SCREEN_HISTORY -> HistoryScreen(vm, resetTicks[SCREEN_HISTORY] ?: 0)
+                                SCREEN_TEAMS -> TeamsScreen(vm, resetTicks[SCREEN_TEAMS] ?: 0)
+                            }
+                        }
+                    }
+                    SCREEN_LINEUP -> LineupDetailScreen(vm, teamLogos)
                     SCREEN_PLAYER -> PlayerCardScreen(vm)
                     SCREEN_PREVIEW -> PreviewInsightScreen(vm)
                     SCREEN_MATCH -> Column(Modifier.fillMaxSize()) {
@@ -256,18 +324,14 @@ fun CbaApp(vm: MainViewModel) {
                         ) {
                             Row(Modifier.fillMaxWidth().padding(3.dp)) {
                                 listOf(0 to "实时日志", 1 to "场上五人", 2 to "数据统计").forEach { (idx, label) ->
-                                    val selected = tab == idx
+                                    val selected = matchPager.currentPage == idx
                                     Box(
                                         Modifier.weight(1f).height(36.dp)
                                             .clip(RoundedCornerShape(11.dp))
                                             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                                             .clickable {
                                                 vm.setTab(idx)
-                                                tapTab(when (idx) {
-                                                    0 -> TAB_RESET_MATCH_LOG
-                                                    1 -> TAB_RESET_MATCH_COURT
-                                                    else -> TAB_RESET_MATCH_STATS
-                                                })
+                                                tapTab(matchTabResetKey(idx))
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -277,13 +341,18 @@ fun CbaApp(vm: MainViewModel) {
                                 }
                             }
                         }
-                        when (tab) {
-                            0 -> {
-                                FilterBar(sideFilter, catFilter, vm)
-                                LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
+                        HorizontalPager(
+                            state = matchPager,
+                            modifier = Modifier.fillMaxSize().weight(1f),
+                        ) { page ->
+                            when (page) {
+                                0 -> {
+                                    FilterBar(sideFilter, catFilter, vm)
+                                    LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
+                                }
+                                1 -> OnCourtScreen(state, vm, resetTicks[TAB_RESET_MATCH_COURT] ?: 0)
+                                else -> StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
                             }
-                            1 -> OnCourtScreen(state, vm, resetTicks[TAB_RESET_MATCH_COURT] ?: 0)
-                            else -> StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
                         }
                     }
                 }
@@ -492,13 +561,14 @@ private fun GamePicker(
     resetTick: Int,
     onPick: (ScheduleGame) -> Unit,
     onPreview: (ScheduleGame) -> Unit,
+    onLineup: (ScheduleGame) -> Unit,
 ) {
     val listState = rememberLazyListState()
     ScrollToTopOnTick(resetTick, listState)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("今日赛程", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        Text("点击比赛看实时数据 · 有前瞻的场次卡片下方进入", fontSize = 12.sp,
+        Text("点击比赛看实时数据 · 前瞻与名单入口在卡片下方", fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         if (loading && schedules.isEmpty()) {
@@ -567,10 +637,7 @@ private fun GamePicker(
                             Spacer(Modifier.height(8.dp))
                             LineupBlock(
                                 lineup = lineups[g.scheduleId],
-                                home = g.home,
-                                away = g.away,
-                                homeLogo = resolveTeamLogo(teamLogos, g.home),
-                                awayLogo = resolveTeamLogo(teamLogos, g.away),
+                                onClick = { onLineup(g) },
                             )
                         }
                     }
@@ -580,89 +647,152 @@ private fun GamePicker(
     }
 }
 
-/** 首页「上场球员」区块：赛前 60 分钟两队名单发布后展示头像；未发布时按官网口径提醒 */
+/** 首页「上场球员」入口链接：点击进入两队12人名单页；未发布时按官网口径提醒 */
 @Composable
-private fun LineupBlock(
-    lineup: PlayerLineup?,
-    home: String,
-    away: String,
-    homeLogo: String,
-    awayLogo: String,
-) {
-    Column(
+private fun LineupBlock(lineup: PlayerLineup?, onClick: () -> Unit) {
+    val isWarn = lineup != null && !lineup.isReady
+    val tip = when {
+        lineup == null -> "正在获取上场球员名单…"
+        lineup.isReady -> "主${lineup.home.players.size} · 客${lineup.away.players.size} · 两队12人名单"
+        else -> lineup.tip.ifBlank { "球员名单未上传" }
+    }
+    val tint = if (isWarn) WarnColor else MaterialTheme.colorScheme.primary
+    Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Outlined.Groups, null,
-                Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("上场球员", fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (lineup?.isReady == true) "主${lineup.home.players.size} · 客${lineup.away.players.size} · 官网赛前名单"
-                else "官网赛前名单",
-                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (lineup == null) {
-            Spacer(Modifier.height(5.dp))
-            Text("正在获取上场球员名单…", fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (!lineup.isReady) {
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.WarningAmber, null,
-                    Modifier.size(13.dp), tint = WarnColor)
-                Spacer(Modifier.width(5.dp))
-                Text(lineup.tip.ifBlank { "球员名单未上传" }, fontSize = 11.sp, color = WarnColor)
-            }
-        } else {
-            Spacer(Modifier.height(8.dp))
-            LineupTeamRow(home, homeLogo, lineup.home.players, DefaultHomeColor)
-            Spacer(Modifier.height(8.dp))
-            LineupTeamRow(away, awayLogo, lineup.away.players, DefaultAwayColor)
-        }
+        Icon(Icons.Outlined.Groups, null, Modifier.size(15.dp), tint = tint)
+        Spacer(Modifier.width(6.dp))
+        Text("上场球员", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = tint)
+        Spacer(Modifier.width(8.dp))
+        Text(tip, fontSize = 11.sp, color = if (isWarn) WarnColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(15.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
+/** 两队12人名单页：官网赛前名单发布后展示主客各12人头像、号码与姓名 */
 @Composable
-private fun LineupTeamRow(title: String, logo: String, players: List<LineupPlayer>, accent: Color) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (logo.isNotBlank()) {
-                SubcomposeAsyncImage(
-                    model = logo, contentDescription = null,
-                    modifier = Modifier.size(16.dp).clip(CircleShape),
-                    contentScale = ContentScale.Crop,
-                    loading = { Box(Modifier.size(16.dp).clip(CircleShape).background(accent.copy(alpha = 0.25f))) },
-                    error = { Box(Modifier.size(16.dp).clip(CircleShape).background(accent)) },
-                )
-            } else {
-                Box(Modifier.size(16.dp).clip(CircleShape).background(accent))
+private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>) {
+    val game by vm.lineupGame.collectAsState()
+    val lineups by vm.lineups.collectAsState()
+    var showUnplay by remember { mutableStateOf(false) }
+    val g = game ?: return
+    val lineup = lineups[g.scheduleId]
+    val homeLogo = resolveTeamLogo(teamLogos, g.home)
+    val awayLogo = resolveTeamLogo(teamLogos, g.away)
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+    ) {
+        item(key = "head") {
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${g.time.take(10)} ${g.time.drop(11).take(5)}" +
+                            if (g.round > 0) " · 第${g.round}轮" else "",
+                            fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusPill(
+                            when (g.status) { 2 -> "直播中"; 4 -> "已结束"; else -> "未开始" },
+                            when (g.status) {
+                                2 -> AppLiveRed
+                                4 -> MaterialTheme.colorScheme.outline
+                                else -> MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TeamBadge(homeLogo, "主", DefaultHomeColor, size = 34.dp, corner = 10.dp,
+                            fallbackBg = DefaultHomeColor)
+                        Spacer(Modifier.width(8.dp))
+                        Text(g.home, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${g.homeScore} : ${g.awayScore}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Text(g.away, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        TeamBadge(awayLogo, "客", DefaultAwayColor, size = 34.dp, corner = 10.dp,
+                            fallbackBg = DefaultAwayColor)
+                    }
+                }
             }
-            Spacer(Modifier.width(5.dp))
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(6.dp))
-        if (players.isEmpty()) {
-            Text("该队名单未上传", fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (lineup == null) {
+            item(key = "loading") {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(10.dp))
+                        Text("正在获取上场球员名单…", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else if (!lineup.isReady) {
+            item(key = "tip") {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.WarningAmber, null, Modifier.size(28.dp), tint = WarnColor)
+                        Spacer(Modifier.height(8.dp))
+                        Text(lineup.tip.ifBlank { "球员名单未上传" }, fontSize = 13.sp,
+                            color = WarnColor, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = { vm.reloadLineup() }) { Text("刷新名单") }
+                    }
+                }
+            }
         } else {
-            LazyRow(
-                modifier = Modifier.height(66.dp).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(players, key = { it.name + it.number }) { p ->
-                    LineupPlayerChip(p, accent)
+            item(key = "note") {
+                Text("官网赛前上场名单 · 主客 ${lineup.home.players.size} / ${lineup.away.players.size} 人",
+                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp))
+            }
+            item(key = "home") { LineupTeamCard(g.home, homeLogo, lineup.home.players, DefaultHomeColor) }
+            item(key = "away") { LineupTeamCard(g.away, awayLogo, lineup.away.players, DefaultAwayColor) }
+            val unplay = lineup.home.unplayPlayers + lineup.away.unplayPlayers
+            if (unplay.isNotEmpty()) {
+                item(key = "unplay") {
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(Modifier.fillMaxWidth().clickable { showUnplay = !showUnplay },
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("未进入上场名单（${unplay.size}）", fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(if (showUnplay) "收起" else "展开", fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (showUnplay) {
+                                Spacer(Modifier.height(8.dp))
+                                unplay.chunked(2).forEach { row ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        row.forEach { p ->
+                                            Column(Modifier.weight(1f)) {
+                                                Text(if (p.number.isNotBlank()) "${p.number} ${p.displayName}" else p.displayName,
+                                                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (p.illness.isNotBlank()) Text(p.illness, fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -670,38 +800,67 @@ private fun LineupTeamRow(title: String, logo: String, players: List<LineupPlaye
 }
 
 @Composable
-private fun LineupPlayerChip(p: LineupPlayer, accent: Color) {
-    Column(Modifier.width(50.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (p.img.isNotBlank()) {
-            SubcomposeAsyncImage(
-                model = p.img, contentDescription = p.displayName,
-                modifier = Modifier.size(42.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop,
-                loading = { LineupAvatarFallback(p, accent) },
-                error = { LineupAvatarFallback(p, accent) },
-            )
-        } else {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) { LineupAvatarFallbackText(p, accent) }
+private fun LineupTeamCard(title: String, logo: String, players: List<LineupPlayer>, accent: Color) {
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(accent))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TeamBadge(logo, if (accent == DefaultHomeColor) "主" else "客", accent,
+                    size = 20.dp, corner = 7.dp, fallbackBg = accent)
+                Spacer(Modifier.width(8.dp))
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("${players.size} 人", fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (players.isEmpty()) {
+                Text("该队名单未上传", fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 14.dp, bottom = 14.dp))
+            } else {
+                players.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                        row.forEach { p -> LineupPlayerCell(p, accent, Modifier.weight(1f)) }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+            }
         }
-        Spacer(Modifier.height(3.dp))
-        Text(
-            if (p.number.isNotBlank()) "${p.number} ${p.displayName}" else p.displayName,
-            fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }
 
 @Composable
-private fun LineupAvatarFallback(p: LineupPlayer, accent: Color) {
-    Box(
-        Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
-        contentAlignment = Alignment.Center,
-    ) { LineupAvatarFallbackText(p, accent) }
+private fun LineupPlayerCell(p: LineupPlayer, accent: Color, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (p.img.isNotBlank()) {
+            SubcomposeAsyncImage(
+                model = p.img, contentDescription = p.displayName,
+                modifier = Modifier.size(52.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentScale = ContentScale.Crop,
+                loading = { LineupAvatarFallback(p, accent, 52.dp) },
+                error = { LineupAvatarFallback(p, accent, 52.dp) },
+            )
+        } else {
+            Box(Modifier.size(52.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center) { LineupAvatarFallbackText(p, accent) }
+        }
+        Spacer(Modifier.height(4.dp))
+        if (p.number.isNotBlank()) {
+            Text("${p.number}号", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
+        }
+        Text(p.displayName, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun LineupAvatarFallback(p: LineupPlayer, accent: Color, size: Dp = 42.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center) { LineupAvatarFallbackText(p, accent) }
 }
 
 @Composable

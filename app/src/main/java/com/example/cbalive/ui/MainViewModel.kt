@@ -22,6 +22,7 @@ import com.example.cbalive.data.SeasonOption
 import com.example.cbalive.data.TeamInfo
 import com.example.cbalive.data.TeamStanding
 import com.example.cbalive.data.SCREEN_HISTORY
+import com.example.cbalive.data.SCREEN_LINEUP
 import com.example.cbalive.data.SCREEN_MATCH
 import com.example.cbalive.data.SCREEN_PLAYER
 import com.example.cbalive.data.SCREEN_PREVIEW
@@ -161,6 +162,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _lineups = MutableStateFlow<Map<Long, PlayerLineup>>(emptyMap())
     val lineups: StateFlow<Map<Long, PlayerLineup>> = _lineups.asStateFlow()
     private var lineupDay = ""
+    /** 当前打开「两队12人名单」页对应的比赛，供顶栏与刷新复用 */
+    private val _lineupGame = MutableStateFlow<ScheduleGame?>(null)
+    val lineupGame: StateFlow<ScheduleGame?> = _lineupGame.asStateFlow()
+    private var lineupFromScreen = SCREEN_TODAY
 
     /** 球队简称/全称 -> 队徽完整 URL（官网 teamList 内存缓存，供比分卡/日志/五人等替换“主/客”文字） */
     private val _teamLogos = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -687,9 +692,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = MatchState()
     }
 
-    /** 系统返回键/手势：前瞻回来源页，比赛详情回来源列表，球员卡回花名册，花名册回球队列表；顶层交给系统退出 */
+    /** 打开两队12人名单页（复用首页已缓存名单，未就绪时立即补查一场） */
+    fun openLineup(game: ScheduleGame) {
+        if (_screen.value != SCREEN_LINEUP) lineupFromScreen = _screen.value
+        _lineupGame.value = game
+        _screen.value = SCREEN_LINEUP
+        Log.d("CBA_LINEUP", "open scheduleId=${game.scheduleId} ${game.home} vs ${game.away} from=$lineupFromScreen")
+        if (_lineups.value[game.scheduleId]?.isReady != true) loadLineups(listOf(game), force = true)
+    }
+
+    fun closeLineup() {
+        _lineupGame.value = null
+        _screen.value = lineupFromScreen
+    }
+
+    /** 名单页下拉/顶栏刷新：强制重查当前场次 */
+    fun reloadLineup() {
+        _lineupGame.value?.let { loadLineups(listOf(it), force = true) }
+    }
+
+    /** 系统返回键/手势：前瞻/名单回来源页，比赛详情回来源列表，球员卡回花名册，花名册回球队列表；顶层交给系统退出 */
     fun onBack() {
         when {
+            _screen.value == SCREEN_LINEUP -> closeLineup()
             _screen.value == SCREEN_PREVIEW -> closePreview()
             _screen.value == SCREEN_MATCH -> backToPicker()
             _screen.value == SCREEN_PLAYER -> closePlayer()
@@ -884,6 +909,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     SCREEN_MATCH -> currentGame?.let { loadMatch(it, keepSession = true) }
                     SCREEN_PREVIEW -> reloadPreview()
+                    SCREEN_LINEUP -> reloadLineup()
                 }
             } finally {
                 delay(600) // 让刷新指示器可见一下，避免一闪而过
@@ -910,6 +936,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         } else loadTeams()
                     }
                     SCREEN_MATCH -> currentGame?.let { loadMatch(it, keepSession = true) }
+                    SCREEN_LINEUP -> reloadLineup()
                 }
             } catch (e: CancellationException) {
                 throw e
