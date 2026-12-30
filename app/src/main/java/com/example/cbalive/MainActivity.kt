@@ -16,6 +16,9 @@ import android.graphics.drawable.ColorDrawable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
 import com.example.cbalive.ui.CbaApp
 import com.example.cbalive.ui.CbaDarkColors
 import com.example.cbalive.ui.CbaLightColors
@@ -29,6 +32,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 队徽与赛前上场球员头像走磁盘缓存，避免首页下拉刷新重复下载
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("coil_images"))
+                        .maxSizeBytes(30L * 1024 * 1024)
+                        .build()
+                }
+                .build()
+        )
 
         // 设置里的「屏幕常亮」开关：跟随持久化状态实时生效
         lifecycleScope.launch {

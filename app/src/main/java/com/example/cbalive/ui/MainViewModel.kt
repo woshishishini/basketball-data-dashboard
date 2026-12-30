@@ -13,6 +13,7 @@ import com.example.cbalive.data.LogCategory
 import com.example.cbalive.data.LogEntry
 import com.example.cbalive.data.MatchState
 import com.example.cbalive.data.MatchPreview
+import com.example.cbalive.data.PlayerLineup
 import com.example.cbalive.data.PlayerStat
 import com.example.cbalive.data.PreviewInsight
 import com.example.cbalive.data.PlayerSeasonStat
@@ -156,6 +157,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _previews = MutableStateFlow<Map<Long, MatchPreview>>(emptyMap())
     val previews: StateFlow<Map<Long, MatchPreview>> = _previews.asStateFlow()
 
+    /** 首页「上场球员」名单：scheduleId -> 两队上线名单（赛前60分钟开放，未就绪自动重试） */
+    private val _lineups = MutableStateFlow<Map<Long, PlayerLineup>>(emptyMap())
+    val lineups: StateFlow<Map<Long, PlayerLineup>> = _lineups.asStateFlow()
+    private var lineupDay = ""
+
     /** 球队简称/全称 -> 队徽完整 URL（官网 teamList 内存缓存，供比分卡/日志/五人等替换“主/客”文字） */
     private val _teamLogos = MutableStateFlow<Map<String, String>>(emptyMap())
     val teamLogos: StateFlow<Map<String, String>> = _teamLogos.asStateFlow()
@@ -257,6 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pollJob: Job? = null
     private var previewJob: Job? = null
+    private var lineupJob: Job? = null
     private var previewDetailJob: Job? = null
     /** 进入前瞻页前的页面（今日 / 历史 / 比赛详情），返回时逐层回退 */
     private var previewFromScreen = SCREEN_TODAY
@@ -779,6 +786,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val games = daySchedules(day)
                 _schedules.value = games
                 _error.value = null
+                // 换比赛日时清空上场球员缓存；同日手动刷新/下拉强制重查（名单可能刚更新）
+                if (lineupDay != day) {
+                    _lineups.value = emptyMap()
+                    lineupDay = day
+                }
+                loadLineups(games, force = true)
                 // 前瞻只查未查过的场次，刷新时不再重复翻 10 页新闻
                 val fresh = games.filter { it.scheduleId !in queriedPreviewIds }
                 fresh.forEach { queriedPreviewIds.add(it.scheduleId) }
@@ -807,10 +820,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startScheduleAutoRefresh(day)
     }
 
+    /** 并发拉取当日各场上场球员名单；force=true 全量重查，否则仅补未就绪场次 */
+    private fun loadLineups(games: List<ScheduleGame>, force: Boolean = false) {
+        lineupJob?.cancel()
+        val targets = games.filter { force || _lineups.value[it.scheduleId]?.isReady != true }
+        if (targets.isEmpty()) return
+        lineupJob = viewModelScope.launch {
+            val rows = targets.map { g ->
+                async(Dispatchers.IO) { g to runCatching { repo.playerLineup(g) }.getOrNull() }
+            }.awaitAll()
+            val map = _lineups.value.toMutableMap()
+            rows.forEach { (g, lu) -> if (lu != null) map[g.scheduleId] = lu }
+            _lineups.value = map.toMap()
+        }
+    }
+
     /** 首页赛程低频自刷：有进行中比赛 5 秒，否则 15 秒；只在首页可见时刷新 */
     private fun startScheduleAutoRefresh(day: String) {
         schedulePollJob?.cancel()
         schedulePollJob = viewModelScope.launch {
+            var lineupRound = 0
             while (isActive) {
                 val hasLive = _schedules.value.any { it.status == 2 }
                 delay(if (hasLive) _pollMs.value else 15000L)
@@ -818,6 +847,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val games = runCatching { daySchedules(day) }.getOrNull()
                     if (games != null && games != _schedules.value) _schedules.value = games
+                    // 名单赛前 60 分钟才开放：每 2 轮补查尚未发布的场次，已全部就绪则零请求
+                    if (games != null && (++lineupRound % 2 == 0)) loadLineups(games)
                     // 新出现的比赛也补查前瞻
                     val fresh = games?.filter { it.scheduleId !in queriedPreviewIds }.orEmpty()
                     if (fresh.isNotEmpty()) {

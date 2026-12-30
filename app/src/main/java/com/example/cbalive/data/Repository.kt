@@ -15,6 +15,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,8 @@ class Repository {
         private const val MIS_ORIGIN = "https://sportsdata.misports.cn"
         // 新闻在 portal-server，明文 JSON，绝不能走 AES 解密
         private const val PORTAL_ORIGIN = "https://portal-server.cbaleague.com"
+        // 赛前上场球员名单（官网「查看上场球员名单」弹窗同源），明文 JSON
+        private const val LINEUP_ORIGIN = "https://cba-task.reee.cn"
         private const val JSON = "application/json;charset=UTF-8"
     }
 
@@ -56,6 +59,20 @@ class Repository {
     }
 
     /** 官网接口 2026-12 起全部改为 GET + query 参数，旧的 POST 会返回 500。 */
+    /** 明文 JSON 接口（如 cba-task.reee.cn 上场球员名单），不带 isEncrypt 头 */
+    private fun getPlain(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .header("Referer", CBA_REFERER)
+            .header("Cache-Control", "no-cache")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code} $url")
+            resp.body?.string().orEmpty()
+        }
+    }
+
     private fun getParams(path: String, params: Map<String, Any>): String {
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
         val query = params.entries.joinToString("&") { (k, v) -> "${enc(k)}=${enc(v.toString())}" }
@@ -653,6 +670,72 @@ class Repository {
             }
             PlayerFocus(parse("homePlayer"), parse("visitingPlayer"))
         }.getOrNull()
+    }
+
+    /** 赛前 60 分钟才开放上场球员名单；与官网弹窗口径一致 */
+    private fun earlyLineupTip(scheduleTime: String): String? {
+        val start = runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(scheduleTime)
+        }.getOrNull() ?: return null
+        return if ((start.time - System.currentTimeMillis()) / 60000L > 60)
+            "赛前60分钟可以查看上场球员名单" else null
+    }
+
+    private fun parseLineupPlayer(o: JSONObject): LineupPlayer {
+        val raw = o.optString("name")
+        val first = raw.substringBefore(" ", "")
+        val number = first.removeSuffix("号").takeIf { it.isNotEmpty() && it.all(Char::isDigit) }.orEmpty()
+        return LineupPlayer(
+            name = raw,
+            number = number,
+            img = o.optString("img"),
+            status = o.optString("status"),
+            illness = o.optString("illness"),
+            isHomeMarker = o.optBoolean("hj"),
+        )
+    }
+
+    /**
+     * 官网「上场球员名单」：GET /server/open/api/matches/{sid}/player-play（明文）。
+     * 两队大名单赛前 60 分钟发布后逐人补齐头像；未开放或未上传时返回官网同款提醒。
+     */
+    suspend fun playerLineup(game: ScheduleGame): PlayerLineup = withContext(Dispatchers.IO) {
+        val earlyTip = earlyLineupTip(game.time)
+        val obj = runCatching {
+            JSONObject(getPlain("$LINEUP_ORIGIN/server/open/api/matches/${game.scheduleId}/player-play"))
+        }.getOrNull()
+        if (obj == null) {
+            val failed = earlyTip == null
+            return@withContext PlayerLineup(
+                scheduleId = game.scheduleId,
+                state = if (failed) LineupState.FAILED else LineupState.TOO_EARLY,
+                tip = earlyTip ?: "球员名单加载失败，下拉刷新重试",
+            )
+        }
+        fun side(key: String): TeamLineup {
+            val o = obj.optJSONObject(key) ?: return TeamLineup()
+            fun list(field: String): List<LineupPlayer> {
+                val arr = o.optJSONArray(field) ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { i ->
+                    runCatching { parseLineupPlayer(arr.getJSONObject(i)) }.getOrNull()
+                }.filter { it.name.isNotBlank() }
+            }
+            return TeamLineup(
+                teamFullName = o.optString("teamFullName"),
+                players = list("playList"),
+                unplayPlayers = list("unPlayList"),
+            )
+        }
+        val home = side("host")
+        val away = side("guest")
+        if (home.players.isEmpty() && away.players.isEmpty()) {
+            return@withContext PlayerLineup(
+                scheduleId = game.scheduleId,
+                state = if (earlyTip != null) LineupState.TOO_EARLY else LineupState.NOT_UPLOADED,
+                tip = earlyTip ?: "球员名单未上传",
+            )
+        }
+        PlayerLineup(game.scheduleId, LineupState.READY, home, away)
     }
 
     /**

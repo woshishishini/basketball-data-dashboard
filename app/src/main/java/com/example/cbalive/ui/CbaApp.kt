@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
@@ -96,6 +98,7 @@ fun CbaApp(vm: MainViewModel) {
     val state by vm.state.collectAsState()
     val schedules by vm.schedules.collectAsState()
     val previews by vm.previews.collectAsState()
+    val lineups by vm.lineups.collectAsState()
     val tab by vm.tab.collectAsState()
     val loading by vm.loading.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
@@ -233,6 +236,7 @@ fun CbaApp(vm: MainViewModel) {
             Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
                 when (screen) {
                     SCREEN_TODAY -> GamePicker(schedules, previews, loading,
+                        lineups = lineups,
                         teamLogos = teamLogos,
                         resetTick = resetTicks[SCREEN_TODAY] ?: 0,
                         onPick = { vm.loadMatch(it) },
@@ -476,6 +480,7 @@ private fun GamePicker(
     schedules: List<ScheduleGame>,
     previews: Map<Long, MatchPreview>,
     loading: Boolean,
+    lineups: Map<Long, PlayerLineup> = emptyMap(),
     teamLogos: Map<String, String> = emptyMap(),
     resetTick: Int,
     onPick: (ScheduleGame) -> Unit,
@@ -552,12 +557,150 @@ private fun GamePicker(
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(8.dp))
+                            LineupBlock(
+                                lineup = lineups[g.scheduleId],
+                                home = g.home,
+                                away = g.away,
+                                homeLogo = resolveTeamLogo(teamLogos, g.home),
+                                awayLogo = resolveTeamLogo(teamLogos, g.away),
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** 首页「上场球员」区块：赛前 60 分钟两队名单发布后展示头像；未发布时按官网口径提醒 */
+@Composable
+private fun LineupBlock(
+    lineup: PlayerLineup?,
+    home: String,
+    away: String,
+    homeLogo: String,
+    awayLogo: String,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Outlined.Groups, null,
+                Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("上场球员", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (lineup?.isReady == true) "主${lineup.home.players.size} · 客${lineup.away.players.size} · 官网赛前名单"
+                else "官网赛前名单",
+                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (lineup == null) {
+            Spacer(Modifier.height(5.dp))
+            Text("正在获取上场球员名单…", fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (!lineup.isReady) {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, null,
+                    Modifier.size(13.dp), tint = WarnColor)
+                Spacer(Modifier.width(5.dp))
+                Text(lineup.tip.ifBlank { "球员名单未上传" }, fontSize = 11.sp, color = WarnColor)
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            LineupTeamRow(home, homeLogo, lineup.home.players, DefaultHomeColor)
+            Spacer(Modifier.height(8.dp))
+            LineupTeamRow(away, awayLogo, lineup.away.players, DefaultAwayColor)
+        }
+    }
+}
+
+@Composable
+private fun LineupTeamRow(title: String, logo: String, players: List<LineupPlayer>, accent: Color) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (logo.isNotBlank()) {
+                SubcomposeAsyncImage(
+                    model = logo, contentDescription = null,
+                    modifier = Modifier.size(16.dp).clip(CircleShape),
+                    contentScale = ContentScale.Crop,
+                    loading = { Box(Modifier.size(16.dp).clip(CircleShape).background(accent.copy(alpha = 0.25f))) },
+                    error = { Box(Modifier.size(16.dp).clip(CircleShape).background(accent)) },
+                )
+            } else {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(accent))
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(6.dp))
+        if (players.isEmpty()) {
+            Text("该队名单未上传", fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            LazyRow(
+                modifier = Modifier.height(66.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(players, key = { it.name + it.number }) { p ->
+                    LineupPlayerChip(p, accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LineupPlayerChip(p: LineupPlayer, accent: Color) {
+    Column(Modifier.width(50.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (p.img.isNotBlank()) {
+            SubcomposeAsyncImage(
+                model = p.img, contentDescription = p.displayName,
+                modifier = Modifier.size(42.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentScale = ContentScale.Crop,
+                loading = { LineupAvatarFallback(p, accent) },
+                error = { LineupAvatarFallback(p, accent) },
+            )
+        } else {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) { LineupAvatarFallbackText(p, accent) }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            if (p.number.isNotBlank()) "${p.number} ${p.displayName}" else p.displayName,
+            fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun LineupAvatarFallback(p: LineupPlayer, accent: Color) {
+    Box(
+        Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center,
+    ) { LineupAvatarFallbackText(p, accent) }
+}
+
+@Composable
+private fun LineupAvatarFallbackText(p: LineupPlayer, accent: Color) {
+    Text(p.displayName.takeLast(2), fontSize = 12.sp,
+        fontWeight = FontWeight.Bold, color = accent)
 }
 
 /** 今日赛程卡单行：色点 + 队名 + 右侧 21sp 等宽比分（未开赛显示 —） */

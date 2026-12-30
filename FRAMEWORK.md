@@ -1,6 +1,6 @@
 # Basketball Data Dashboard · 当前框架总览
 
-> 以本机工作区（0.6.4(17)，对应线上 Release v0.6.4(17)）为准整理（2026-12-30 更新）。
+> 以本机工作区（0.6.5(18)，对应线上 Release v0.6.5(18)）为准整理（2026-12-30 更新）。
 > `DESIGN.md` 是按时间累加的变更流水账；本文只描述**现在**的架构，用于接手和改版。
 
 ---
@@ -13,7 +13,7 @@
 |---|---|
 | 包名 | `com.example.cbalive` |
 | 编译 / 最低 | compileSdk 36 / minSdk 26 / targetSdk 36 / Java 17 |
-| 当前版本 | `versionCode = 17`，`versionName = 0.6.4`（线上最新 `v0.6.4(17)`） |
+| 当前版本 | `versionCode = 18`，`versionName = 0.6.5`（线上最新 `v0.6.5(18)`） |
 | UI | Jetpack Compose（Compose BOM 2024.09.03、Material3 + Material pullrefresh） |
 | 架构 | 单 Activity + 单 ViewModel + StateFlow 单向数据流 |
 | 网络 | OkHttp 4.12（官网 AES 解密 / 贝泰明文 JSON） |

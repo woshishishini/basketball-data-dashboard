@@ -297,6 +297,45 @@ data class PlayerFocus(
     val away: FocusPlayer? = null,
 )
 
+/** 官网「上场球员」名单状态（cba-task.reee.cn /player-play） */
+enum class LineupState {
+    READY,          // 两队上场名单已发布
+    TOO_EARLY,      // 距开赛 > 60 分钟，官网不开放名单
+    NOT_UPLOADED,   // 已开放但尚未上传
+    FAILED,         // 请求失败
+}
+
+/** 名单中的球员条目：playList 为上场球员，unPlayList 为未进入名单球员 */
+data class LineupPlayer(
+    val name: String = "",       // 官网原始字段，如 "4号 李均铸"
+    val number: String = "",
+    val img: String = "",
+    val status: String = "",
+    val illness: String = "",
+    val isHomeMarker: Boolean = false, // 官网 hj 标记
+) {
+    /** 去掉号码前缀后的纯姓名 */
+    val displayName: String get() = name.substringAfter(" ").ifBlank { name }
+}
+
+data class TeamLineup(
+    val teamFullName: String = "",
+    val players: List<LineupPlayer> = emptyList(),
+    val unplayPlayers: List<LineupPlayer> = emptyList(),
+)
+
+/** 某场比赛两队的赛前上场球员名单 */
+data class PlayerLineup(
+    val scheduleId: Long,
+    val state: LineupState = LineupState.NOT_UPLOADED,
+    val home: TeamLineup = TeamLineup(),
+    val away: TeamLineup = TeamLineup(),
+    val tip: String = "",
+) {
+    val isReady: Boolean get() = state == LineupState.READY &&
+        (home.players.isNotEmpty() || away.players.isNotEmpty())
+}
+
 /** 历史交锋一行：主队胜/负（负=客队胜） */
 data class PreviewH2H(
     val label: String,
