@@ -630,8 +630,33 @@ class Repository {
                 it.time.isNotBlank() && it.time < before && BeitaiParser.normalizeStatus(it) == 4
         }.sortedByDescending { it.time }.take(limit)
 
+    /** 官网焦点球员：/api/player/focus?scheduleId=...（AES 加密；赛前赛季场均、赛后单场） */
+    suspend fun playerFocus(scheduleId: Long): PlayerFocus? = withContext(Dispatchers.IO) {
+        runCatching {
+            val obj = JSONObject(get("$CBA_ORIGIN/api/player/focus?scheduleId=$scheduleId", CBA_REFERER))
+            fun parse(key: String): FocusPlayer? {
+                val p = obj.optJSONObject(key) ?: return null
+                val name = p.optString("cnAlias").ifBlank { p.optString("name") }
+                if (name.isBlank()) return null
+                fun s(field: String) = p.optString(field).ifBlank { "—" }
+                return FocusPlayer(
+                    name = name,
+                    number = p.optString("number"),
+                    position = p.optString("position"),
+                    logo = p.optString("playerLogo"),
+                    points = s("points"),
+                    rebounds = s("rebounds"),
+                    assists = s("assists"),
+                    steals = s("steals"),
+                    blocks = s("blocked"),
+                )
+            }
+            PlayerFocus(parse("homePlayer"), parse("visitingPlayer"))
+        }.getOrNull()
+    }
+
     /**
-     * 组装赛前前瞻：prematch XML + 前瞻文章 + 两队最近 3 场 summary。
+     * 组装赛前前瞻：prematch XML + 前瞻文章 + 官网焦点球员 + 两队最近 3 场 summary。
      * 仅在用户打开前瞻页时触发一次（6 次并发 summary 约 100KB gzip），不占实时轮询带宽。
      */
     suspend fun previewInsight(game: ScheduleGame, article: MatchPreview?): PreviewInsight = withContext(Dispatchers.IO) {
@@ -653,13 +678,15 @@ class Repository {
         val homePrev = prevFinished(all, game.home, before, sid, 3)
         val awayPrev = prevFinished(all, game.away, before, sid, 3)
 
-        val loaded: List<Triple<BeitaiMatch, String, BeitaiParser.SummaryResult?>> = coroutineScope {
-            (homePrev.map { it to game.home } + awayPrev.map { it to game.away }).map { (m, team) ->
-                async(Dispatchers.IO) {
-                    Triple(m, team, runCatching { beitaiSummary(m.scheduleId) }.getOrNull())
-                }
-            }.awaitAll()
-        }
+        val (focus, loaded) = coroutineScope {
+                val focusDeferred = async(Dispatchers.IO) { runCatching { playerFocus(sid) }.getOrNull() }
+                val rows = (homePrev.map { it to game.home } + awayPrev.map { it to game.away }).map { (m, team) ->
+                    async(Dispatchers.IO) {
+                        Triple(m, team, runCatching { beitaiSummary(m.scheduleId) }.getOrNull())
+                    }
+                }.awaitAll()
+                focusDeferred.await() to rows
+            }
 
         fun rowsOf(m: BeitaiMatch, team: String, sum: BeitaiParser.SummaryResult?): List<PlayerStat> {
             if (sum == null) return emptyList()
@@ -756,6 +783,7 @@ class Repository {
             seasonScheduleLoaded = all.isNotEmpty(),
             homeStreak = streakText(game.home),
             awayStreak = streakText(game.away),
+            focus = focus,
         )
     }
 

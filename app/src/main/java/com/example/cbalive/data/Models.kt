@@ -275,7 +275,26 @@ data class PreviewInsight(
     val homeAbsent: List<PreviewAbsent> = emptyList(),
     val awayAbsent: List<PreviewAbsent> = emptyList(),
     val milestones: List<PreviewMilestone> = emptyList(),
+    val focus: PlayerFocus? = null,               // 官网 /api/player/focus 焦点球员
     val articleTitle: String = "",
+)
+
+/** 官网焦点球员（/api/player/focus；赛前=赛季场均，赛后=单场数据） */
+data class FocusPlayer(
+    val name: String,
+    val number: String,
+    val position: String,
+    val logo: String = "",
+    val points: String = "",
+    val rebounds: String = "",
+    val assists: String = "",
+    val steals: String = "",
+    val blocks: String = "",
+)
+
+data class PlayerFocus(
+    val home: FocusPlayer? = null,
+    val away: FocusPlayer? = null,
 )
 
 /** 历史交锋一行：主队胜/负（负=客队胜） */

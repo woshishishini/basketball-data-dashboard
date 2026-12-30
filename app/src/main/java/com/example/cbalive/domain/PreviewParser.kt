@@ -11,6 +11,7 @@ import com.example.cbalive.data.PreviewInsight
 import com.example.cbalive.data.PreviewLastGame
 import com.example.cbalive.data.PreviewMilestone
 import com.example.cbalive.data.PreviewStar
+import com.example.cbalive.data.PlayerFocus
 import com.example.cbalive.data.ScheduleGame
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -399,6 +400,7 @@ object PreviewParser {
         seasonScheduleLoaded: Boolean = true,
         homeStreak: String = "",
         awayStreak: String = "",
+        focus: PlayerFocus? = null,
     ): PreviewInsight {
         val home = game.home.ifBlank { xml?.home?.flag.orEmpty() }
         val away = game.away.ifBlank { xml?.away?.flag.orEmpty() }
@@ -483,6 +485,7 @@ object PreviewParser {
             homeAbsent = homeAbsent,
             awayAbsent = awayAbsent,
             milestones = art?.milestones.orEmpty(),
+            focus = focus,
             articleTitle = article?.title.orEmpty(),
         )
     }

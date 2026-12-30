@@ -31,6 +31,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import com.example.cbalive.data.FocusPlayer
 import com.example.cbalive.data.PreviewAbsent
 import com.example.cbalive.data.PreviewCompareRow
 import com.example.cbalive.data.PreviewH2H
@@ -134,6 +136,32 @@ private fun PreviewContent(d: PreviewInsight) {
     val (homeC, awayC) = remember(d.homeTeam, d.awayTeam) { pvColors(d.homeTeam, d.awayTeam) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         HeroCard(d, homeC, awayC)
+
+        // 0. 焦点球员（官网 /api/player/focus；赛前赛季场均，与官网「比赛前瞻 → 焦点球员」同口径）
+        run {
+            val f = d.focus
+            PvSectionTitle("焦点球员", "官网赛前焦点 · 赛季场均", barColor = homeC)
+            PvCard {
+                if (f == null || (f.home == null && f.away == null)) {
+                    Text(
+                        "官网暂无焦点球员数据", fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(vertical = 14.dp),
+                    )
+                } else {
+                    var first = true
+                    f.home?.let { p ->
+                        if (!first) PvDivider()
+                        first = false
+                        FocusPlayerRow(p, d.homeTeam, d.homeLogo, homeC)
+                    }
+                    f.away?.let { p ->
+                        if (!first) PvDivider()
+                        FocusPlayerRow(p, d.awayTeam, d.awayLogo, awayC)
+                    }
+                }
+            }
+        }
 
         // 1. 历史交锋（本赛季 = 常规赛 + 季后赛全部交手，合计与分项分开显示）
         run {
@@ -573,6 +601,89 @@ private fun TrackBar(fraction: Float, color: Color, alpha: Float, alignEnd: Bool
                     .clip(RoundedCornerShape(3.dp))
                     .background(color.copy(alpha = alpha))
             )
+        }
+    }
+}
+
+// ---------------- 焦点球员（官网 /api/player/focus） ----------------
+
+@Composable
+private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color: Color) {
+    var avatarFailed by remember(p.logo) { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (p.logo.isNotBlank() && !avatarFailed) {
+                AsyncImage(
+                    model = p.logo,
+                    contentDescription = p.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    onError = { avatarFailed = true },
+                )
+            } else {
+                Text(p.name.take(1), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = color)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1.05f)) {
+            Text(
+                p.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            val sub = buildString {
+                if (p.number.isNotBlank()) append("${p.number}号")
+                if (p.position.isNotBlank()) {
+                    if (isNotEmpty()) append(" | ")
+                    append(p.position)
+                }
+            }
+            if (sub.isNotBlank()) {
+                Text(
+                    sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Row(Modifier.weight(1.6f)) {
+            listOf(
+                "得分" to p.points, "篮板" to p.rebounds, "助攻" to p.assists,
+                "抢断" to p.steals, "盖帽" to p.blocks,
+            ).forEach { (label, value) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        value, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = 0.1f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (teamLogo.isNotBlank()) {
+                AsyncImage(
+                    model = teamLogo,
+                    contentDescription = team,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(2.dp),
+                )
+            } else {
+                Text(team.take(2), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            }
         }
     }
 }

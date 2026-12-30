@@ -728,7 +728,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     "season=${insight.seasonCompare.size} last5=${insight.last5Compare.size} " +
                     "stars=${insight.homeStars.size}/${insight.awayStars.size} " +
                     "last=${insight.homeLastGame != null}/${insight.awayLastGame != null} " +
-                    "absent=${insight.homeAbsent.size}/${insight.awayAbsent.size} ms=${insight.milestones.size}")
+                    "absent=${insight.homeAbsent.size}/${insight.awayAbsent.size} ms=${insight.milestones.size} " +
+                    "focus=${insight.focus?.home?.name.orEmpty()}/${insight.focus?.away?.name.orEmpty()}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
