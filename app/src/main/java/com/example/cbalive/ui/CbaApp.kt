@@ -61,6 +61,8 @@ import java.util.*
 /** 缺省主客色：球衣色数据缺失时回退「主红客蓝」（用户规则）；统一取 Design.kt 语义色 */
 private val DefaultHomeColor = AppHomeFallback
 private val DefaultAwayColor = AppAwayFallback
+/** 球员头像统一圆角方形 + Fit，避免圆形 Crop 裁掉头部/肩膀 */
+private val PlayerAvatarShape = RoundedCornerShape(8.dp)
 private val WarnColor: Color @Composable get() = AppWarn
 private const val TAB_RESET_MATCH_LOG = 100
 private const val TAB_RESET_MATCH_STATS = 101
@@ -755,12 +757,20 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
             }
         } else {
             item(key = "note") {
-                Text("官网赛前上场名单 · 主客 ${lineup.home.players.size} / ${lineup.away.players.size} 人",
+                Text("官网赛前上场名单 · 主客 ${lineup.home.players.size} / ${lineup.away.players.size} 人 · 点头像看大图与资料",
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp))
             }
-            item(key = "home") { LineupTeamCard(g.home, homeLogo, lineup.home.players, DefaultHomeColor) }
-            item(key = "away") { LineupTeamCard(g.away, awayLogo, lineup.away.players, DefaultAwayColor) }
+            item(key = "home") {
+                LineupTeamCard(g.home, homeLogo, lineup.home.players, DefaultHomeColor) { p ->
+                    vm.openLineupPlayer(p, g.home, true)
+                }
+            }
+            item(key = "away") {
+                LineupTeamCard(g.away, awayLogo, lineup.away.players, DefaultAwayColor) { p ->
+                    vm.openLineupPlayer(p, g.away, false)
+                }
+            }
             val unplay = lineup.home.unplayPlayers + lineup.away.unplayPlayers
             if (unplay.isNotEmpty()) {
                 item(key = "unplay") {
@@ -800,7 +810,10 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
 }
 
 @Composable
-private fun LineupTeamCard(title: String, logo: String, players: List<LineupPlayer>, accent: Color) {
+private fun LineupTeamCard(
+    title: String, logo: String, players: List<LineupPlayer>, accent: Color,
+    onPlayerClick: (LineupPlayer) -> Unit,
+) {
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height(3.dp).background(accent))
@@ -821,7 +834,9 @@ private fun LineupTeamCard(title: String, logo: String, players: List<LineupPlay
             } else {
                 players.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        row.forEach { p -> LineupPlayerCell(p, accent, Modifier.weight(1f)) }
+                        row.forEach { p ->
+                            LineupPlayerCell(p, accent, Modifier.weight(1f), onClick = { onPlayerClick(p) })
+                        }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -833,19 +848,25 @@ private fun LineupTeamCard(title: String, logo: String, players: List<LineupPlay
 }
 
 @Composable
-private fun LineupPlayerCell(p: LineupPlayer, accent: Color, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun LineupPlayerCell(
+    p: LineupPlayer, accent: Color, modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         if (p.img.isNotBlank()) {
             SubcomposeAsyncImage(
                 model = p.img, contentDescription = p.displayName,
-                modifier = Modifier.size(52.dp).clip(CircleShape)
+                modifier = Modifier.size(56.dp).clip(PlayerAvatarShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop,
-                loading = { LineupAvatarFallback(p, accent, 52.dp) },
-                error = { LineupAvatarFallback(p, accent, 52.dp) },
+                contentScale = ContentScale.Fit,
+                loading = { LineupAvatarFallback(p, accent, 56.dp) },
+                error = { LineupAvatarFallback(p, accent, 56.dp) },
             )
         } else {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+            Box(Modifier.size(56.dp).clip(PlayerAvatarShape).background(accent.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center) { LineupAvatarFallbackText(p, accent) }
         }
         Spacer(Modifier.height(4.dp))
@@ -858,8 +879,8 @@ private fun LineupPlayerCell(p: LineupPlayer, accent: Color, modifier: Modifier 
 }
 
 @Composable
-private fun LineupAvatarFallback(p: LineupPlayer, accent: Color, size: Dp = 42.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+private fun LineupAvatarFallback(p: LineupPlayer, accent: Color, size: Dp = 56.dp) {
+    Box(Modifier.size(size).clip(PlayerAvatarShape).background(accent.copy(alpha = 0.18f)),
         contentAlignment = Alignment.Center) { LineupAvatarFallbackText(p, accent) }
 }
 
@@ -2187,6 +2208,7 @@ private fun PlayerCardScreen(vm: MainViewModel) {
     val index by vm.selectedPlayerIndex.collectAsState()
     val teamColor by vm.teamColor.collectAsState()
     val selectedTeam by vm.selectedTeam.collectAsState()
+    val playerCardTitle by vm.playerCardTitle.collectAsState()
     val season by vm.selectedSeason.collectAsState()
     val seasonStats by vm.playerSeasonStats.collectAsState()
 
@@ -2209,7 +2231,8 @@ private fun PlayerCardScreen(vm: MainViewModel) {
                 Spacer(Modifier.width(2.dp))
                 Text("返回")
             }
-            val title = "${selectedTeam?.name ?: ""} · 球员资料"
+            val title = if (playerCardTitle.isNotBlank()) "$playerCardTitle · 球员资料"
+            else "${selectedTeam?.name ?: ""} · 球员资料"
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
             Spacer(Modifier.width(48.dp))

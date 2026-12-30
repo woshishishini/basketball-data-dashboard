@@ -307,6 +307,7 @@ enum class LineupState {
 
 /** 名单中的球员条目：playList 为上场球员，unPlayList 为未进入名单球员 */
 data class LineupPlayer(
+    val id: Long = 0,            // 官网球员行 id（雪花，用于匹配大名单 RosterPlayer.rowId）
     val name: String = "",       // 官网原始字段，如 "4号 李均铸"
     val number: String = "",
     val img: String = "",
@@ -471,6 +472,7 @@ data class RosterPlayer(
     val isInjury: Boolean = false,
     val isForeign: Boolean = false,
     val picUrl: String = "",
+    val rowId: Long = 0,          // 官网行 id（雪花，与 player-play 的 id 同源）
 )
 
 /** 球员生涯赛季数据（官网 player-base-list，countRanger=0 总计） */

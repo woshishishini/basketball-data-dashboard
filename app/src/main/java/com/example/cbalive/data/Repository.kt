@@ -449,10 +449,49 @@ class Repository {
                 isCaptain = o.optBoolean("isCaptain"),
                 isInjury = o.optBoolean("isInjury"),
                 isForeign = o.optInt("isThree") == 1,
-                picUrl = o.optString("playerPic"),
+                picUrl = o.opt("playerPic")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty(),
+                rowId = o.optLong("id"),
             )
         }
     }
+
+    /**
+     * 某场比赛两队大名单（/api/schedules/getPlayersByScheduleId/{sid}）。
+     * 含官网雪花 id，用于从 player-play 上场名单关联完整资料与生涯数据。
+     */
+    suspend fun scheduleRoster(scheduleId: Long): Pair<List<RosterPlayer>, List<RosterPlayer>> =
+        withContext(Dispatchers.IO) {
+            val obj = runCatching {
+                JSONObject(get("$CBA_ORIGIN/api/schedules/getPlayersByScheduleId/$scheduleId", CBA_REFERER))
+            }.getOrNull()
+            fun side(key: String): List<RosterPlayer> {
+                val arr = obj?.optJSONArray(key) ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { i ->
+                    runCatching {
+                        val o = arr.getJSONObject(i)
+                        val name = o.optString("cnAliasShow").ifBlank { o.optString("cnAlias") }
+                        if (name.isBlank()) return@runCatching null
+                        RosterPlayer(
+                            playerId = o.optLong("playerId"),
+                            name = name,
+                            number = o.optString("number"),
+                            position = o.optString("position").ifBlank { o.optString("positionDescription") },
+                            height = o.optInt("height"),
+                            weight = o.optInt("weight"),
+                            age = o.optInt("age"),
+                            birthday = o.optString("birthDate"),
+                            nationality = o.optString("nationality"),
+                            isCaptain = o.optBoolean("isCaptain"),
+                            isInjury = o.optBoolean("isInjury"),
+                            isForeign = o.optInt("isThree") == 1,
+                            picUrl = o.opt("playerPic")?.takeIf { it != JSONObject.NULL }?.toString().orEmpty(),
+                            rowId = o.optLong("id"),
+                        )
+                    }.getOrNull()
+                }
+            }
+            side("hostPlayers") to side("guestPlayers")
+        }
 
     /** 官网：某球员生涯赛季数据（player-base-list，countRanger=0 为赛季总计） */
     suspend fun playerSeasonStats(playerId: Long, matchTypeId: Int = 1): List<PlayerSeasonStat> =
@@ -686,6 +725,7 @@ class Repository {
         val first = raw.substringBefore(" ", "")
         val number = first.removeSuffix("号").takeIf { it.isNotEmpty() && it.all(Char::isDigit) }.orEmpty()
         return LineupPlayer(
+            id = o.optLong("id"),
             name = raw,
             number = number,
             img = o.optString("img"),

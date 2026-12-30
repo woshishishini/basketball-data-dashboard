@@ -615,15 +615,15 @@ private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
+            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             if (p.logo.isNotBlank() && !avatarFailed) {
                 AsyncImage(
                     model = p.logo,
                     contentDescription = p.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
                     onError = { avatarFailed = true },
                 )
             } else {

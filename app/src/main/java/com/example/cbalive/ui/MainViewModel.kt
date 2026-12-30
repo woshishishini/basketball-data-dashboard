@@ -10,6 +10,7 @@ import com.example.cbalive.data.CacheDao
 import com.example.cbalive.data.CoachInfo
 import com.example.cbalive.data.CourtPlayer
 import com.example.cbalive.data.LogCategory
+import com.example.cbalive.data.LineupPlayer
 import com.example.cbalive.data.LogEntry
 import com.example.cbalive.data.MatchState
 import com.example.cbalive.data.MatchPreview
@@ -251,6 +252,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 当前查看的球员在花名册中的下标，-1 表示未打开资料卡 */
     private val _selectedPlayerIndex = MutableStateFlow(-1)
     val selectedPlayerIndex: StateFlow<Int> = _selectedPlayerIndex.asStateFlow()
+    /** 球员大头像页标题：从名单页进入时显示该队队名，避免复用球队页选中队名 */
+    private val _playerCardTitle = MutableStateFlow("")
+    val playerCardTitle: StateFlow<String> = _playerCardTitle.asStateFlow()
+    /** 进入球员资料卡前的页面（花名册 / 两队12人名单） */
+    private var playerFromScreen = SCREEN_TEAMS
     /** 返回花名册时要滚动到的球员下标：-1 表示不滚动（首次进入/换队后） */
     private val _rosterScrollTarget = MutableStateFlow(-1)
     val rosterScrollTarget: StateFlow<Int> = _rosterScrollTarget.asStateFlow()
@@ -340,10 +346,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开某球员资料卡（index 为花名册下标） */
     fun openPlayer(index: Int, scrollIndex: Int = 0, scrollOffset: Int = 0) {
         if (index !in _roster.value.indices) return
+        playerFromScreen = SCREEN_TEAMS
+        _playerCardTitle.value = ""
         _rosterScrollRestore.value = scrollIndex to scrollOffset
         _selectedPlayerIndex.value = index
         _screen.value = SCREEN_PLAYER
         loadSeasonStats(_roster.value[index].playerId)
+    }
+
+    /**
+     * 从「两队12人名单」点头像进入球员大头像资料卡：
+     * 先用 player-play 的姓名/号码/照片立即上屏，再按官网雪花 id 关联该场大名单补齐
+     * 身高/体重/位置/生日与生涯数据；返回时回到名单页而不是球队页。
+     */
+    fun openLineupPlayer(player: LineupPlayer, teamName: String, isHome: Boolean) {
+        playerFromScreen = SCREEN_LINEUP
+        _playerCardTitle.value = teamName
+        val fallback = RosterPlayer(
+            playerId = 0L,
+            name = player.displayName,
+            number = player.number,
+            picUrl = player.img,
+            rowId = player.id,
+        )
+        _rosterScrollRestore.value = 0 to 0
+        _roster.value = listOf(fallback)
+        _selectedPlayerIndex.value = 0
+        _playerSeasonStats.value = emptyList()
+        _screen.value = SCREEN_PLAYER
+        val sid = _lineupGame.value?.scheduleId ?: return
+        viewModelScope.launch {
+            val (home, away) = runCatching { repo.scheduleRoster(sid) }.getOrNull() ?: return@launch
+            val side = if (isHome) home else away
+            if (side.isEmpty()) return@launch
+            val matched = side.firstOrNull { it.rowId != 0L && it.rowId == player.id }
+                ?: side.firstOrNull { it.name == player.displayName || it.name == player.name }
+            if (_screen.value != SCREEN_PLAYER || playerFromScreen != SCREEN_LINEUP) return@launch
+            val list = if (matched != null) side else listOf(fallback)
+            _roster.value = list
+            _selectedPlayerIndex.value = if (matched != null) list.indexOf(matched).coerceAtLeast(0) else 0
+            if (matched != null && matched.playerId != 0L) loadSeasonStats(matched.playerId)
+        }
     }
 
     /** 拉球员生涯赛季数据；切人时取消上一次请求 */
@@ -361,11 +404,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 返回花名册：记住最后查看的球员，让列表停在他人附近而不是跳回第一个 */
+    /** 返回：从名单页进入的回名单页，从花名册进入的回花名册并记住最后查看的球员 */
     fun closePlayer() {
+        if (playerFromScreen == SCREEN_LINEUP) {
+            seasonStatsJob?.cancel()
+            _playerSeasonStats.value = emptyList()
+            _playerCardTitle.value = ""
+            _selectedPlayerIndex.value = -1
+            _roster.value = emptyList()
+            playerFromScreen = SCREEN_TEAMS
+            _screen.value = SCREEN_LINEUP
+            return
+        }
         val lastIdx = _selectedPlayerIndex.value
         if (lastIdx in _roster.value.indices) _rosterScrollTarget.value = lastIdx
         _selectedPlayerIndex.value = -1
+        _playerCardTitle.value = ""
         _screen.value = SCREEN_TEAMS
     }
 
