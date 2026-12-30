@@ -293,11 +293,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 按当前排序键返回球员列表；投篮/三分/罚球按命中数排，时间按秒数排。
-     * [onCourt] 为当前场上五人：场上球员永远置顶（组内按排序列排序），板凳随后。
-     * 这样导播看统计表时前五行就是当前场上的五个人。
+     * 按当前排序键对全表严格排序；投篮/三分/罚球按命中数排，时间按秒数排。
+     * 场上五人已在上方「场上五人」卡片单独展示，统计表不再置顶，保证表头箭头与行序完全一致。
      */
-    fun sortedStats(list: List<PlayerStat>, onCourt: List<CourtPlayer> = emptyList()): List<PlayerStat> {
+    fun sortedStats(list: List<PlayerStat>): List<PlayerStat> {
         val key = _statSortKey.value
         val asc = _statSortAsc.value
         fun minutesToSec(s: String): Int {
@@ -325,17 +324,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> p.points
         }
         val cmp = compareBy<PlayerStat> { valueOf(it) }
-        val ordered = if (asc) list.sortedWith(cmp) else list.sortedWith(cmp.reversed())
-
-        // 场上五人置顶：优先用 playerId 匹配，缺失时用姓名兜底（与 OnCourtTracker 同源）
-        if (onCourt.isEmpty()) return ordered
-        val courtIds = onCourt.mapNotNull { it.playerId }.toSet()
-        val courtNames = onCourt.map { it.name }.toSet()
-        fun isOnCourt(p: PlayerStat): Boolean =
-            (p.playerId != null && p.playerId in courtIds) || p.name in courtNames
-        val (onCourtStats, bench) = ordered.partition { isOnCourt(it) }
-        // 组内已按排序列有序，直接拼接：场上在前、板凳在后
-        return onCourtStats + bench
+        return if (asc) list.sortedWith(cmp) else list.sortedWith(cmp.reversed())
     }
 
     fun setCategoryFilter(c: LogCategory?) { _categoryFilter.value = c }

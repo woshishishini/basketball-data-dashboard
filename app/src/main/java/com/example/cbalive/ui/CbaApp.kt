@@ -61,6 +61,7 @@ private val DefaultAwayColor = AppAwayFallback
 private val WarnColor: Color @Composable get() = AppWarn
 private const val TAB_RESET_MATCH_LOG = 100
 private const val TAB_RESET_MATCH_STATS = 101
+private const val TAB_RESET_MATCH_COURT = 102
 
 /** 无底色卡片统一去 elevation：透明卡片带阴影会多一层绘制，滑动时是明显开销 */
 @Composable
@@ -254,7 +255,7 @@ fun CbaApp(vm: MainViewModel) {
                             shadowElevation = 0.dp,
                         ) {
                             Row(Modifier.fillMaxWidth().padding(3.dp)) {
-                                listOf(0 to "实时日志", 1 to "数据统计").forEach { (idx, label) ->
+                                listOf(0 to "实时日志", 1 to "场上五人", 2 to "数据统计").forEach { (idx, label) ->
                                     val selected = tab == idx
                                     Box(
                                         Modifier.weight(1f).height(36.dp)
@@ -262,7 +263,11 @@ fun CbaApp(vm: MainViewModel) {
                                             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                                             .clickable {
                                                 vm.setTab(idx)
-                                                tapTab(if (idx == 0) TAB_RESET_MATCH_LOG else TAB_RESET_MATCH_STATS)
+                                                tapTab(when (idx) {
+                                                    0 -> TAB_RESET_MATCH_LOG
+                                                    1 -> TAB_RESET_MATCH_COURT
+                                                    else -> TAB_RESET_MATCH_STATS
+                                                })
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -272,11 +277,13 @@ fun CbaApp(vm: MainViewModel) {
                                 }
                             }
                         }
-                        if (tab == 0) {
-                            FilterBar(sideFilter, catFilter, vm)
-                            LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
-                        } else {
-                            StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
+                        when (tab) {
+                            0 -> {
+                                FilterBar(sideFilter, catFilter, vm)
+                                LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
+                            }
+                            1 -> OnCourtScreen(state, vm, resetTicks[TAB_RESET_MATCH_COURT] ?: 0)
+                            else -> StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
                         }
                     }
                 }
@@ -898,7 +905,7 @@ private fun LogItem(e: LogEntry, home: Color = DefaultHomeColor, away: Color = D
     }
 }
 
-/** 统计页：场上五人 + 球员数据 + 球队对比 + 背景卡 */
+/** 数据统计页：全场/单节技术统计（严格按表头排序）+ 球队对比 + 分节统计 + 投篮分布 + 背景卡 */
 @Composable
 private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
     val listState = rememberLazyListState()
@@ -907,7 +914,6 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
     val sortAsc by vm.statSortAsc.collectAsState()
     val dataSource by vm.dataSource.collectAsState()
     val previews by vm.previews.collectAsState()
-    val teamLogos by vm.teamLogos.collectAsState()
     // 排序结果必须在 Composable 作用域派生：以 sortKey/sortAsc 为 remember key，
     // 保证点击表头后状态一变就立即重算列表（放在 LazyColumn content lambda 里读 StateFlow.value 不会重组）
     // 统计范围：0 = 本场，>0 = 指定节次（单节数据来自贝泰 summary 分节数组）
@@ -920,42 +926,23 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         if (activeQuarter == 0) emptyList()
         else s.quarterPlayerStats.filter { it.quarter == activeQuarter }.map { it.toPlayerStat() }
     }
-    val homePlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtHome, activeQuarter, quarterPlayers) {
-        if (activeQuarter == 0) vm.sortedStats(s.playerStats.filter { it.side == 1 }, s.onCourtHome)
-        else vm.sortedStats(quarterPlayers.filter { it.side == 1 }, emptyList())
+    val homePlayers = remember(sortKey, sortAsc, s.playerStats, activeQuarter, quarterPlayers) {
+        vm.sortedStats(if (activeQuarter == 0) s.playerStats.filter { it.side == 1 }
+                       else quarterPlayers.filter { it.side == 1 })
     }
-    val awayPlayers = remember(sortKey, sortAsc, s.playerStats, s.onCourtAway, activeQuarter, quarterPlayers) {
-        if (activeQuarter == 0) vm.sortedStats(s.playerStats.filter { it.side == 2 }, s.onCourtAway)
-        else vm.sortedStats(quarterPlayers.filter { it.side == 2 }, emptyList())
+    val awayPlayers = remember(sortKey, sortAsc, s.playerStats, activeQuarter, quarterPlayers) {
+        vm.sortedStats(if (activeQuarter == 0) s.playerStats.filter { it.side == 2 }
+                       else quarterPlayers.filter { it.side == 2 })
     }
     val teamCompareRows = remember(s.teamCompare, s.quarterTeamStats, activeQuarter) {
         if (activeQuarter == 0) s.teamCompare else quarterTeamCompare(s.quarterTeamStats, activeQuarter)
     }
-    val scopeSuffix = if (activeQuarter == 0) "前五为场上" else "${quarterShortLabel(activeQuarter)} 单节"
-    // 换上换下：贝泰模式直播中用 OnCourt 连续快照差分（与场上五人真值一致）；
-    // 已结束场次没有快照序列，或官网模式，仍从官网 events 日志过滤。
-    // 篮球是倒计时——时钟数字越小越晚发生（越"刚换"），故「节次降序 + 时钟升序」排
-    val fromOnCourt = dataSource == SOURCE_BEITAI && s.courtSubstitutions.isNotEmpty()
-    val substitutions = remember(s.logs, s.courtSubstitutions, fromOnCourt) {
-        if (fromOnCourt) {
-            s.courtSubstitutions.asReversed()
-        } else {
-            s.logs.filter { it.category == LogCategory.SUBSTITUTION }
-                .sortedWith(compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock })
-        }
-    }
+    val scopeSuffix = if (activeQuarter == 0) "全场严格按表头排序" else "${quarterShortLabel(activeQuarter)} 单节"
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "t_court") {
-            SectionTitle(if (dataSource == SOURCE_BEITAI) "场上五人（贝泰实时）" else "场上五人（官网推导）")
-        }
-        item(key = "court") { OnCourtCard(s, teamLogos) }
-        if (substitutions.isNotEmpty()) {
-            item(key = "subs") { SubstitutionCard(substitutions, s, fromOnCourt, teamLogos) }
-        }
         item(key = "t_scope") {
             SectionTitle("球员与球队统计范围", note = if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节")
         }
@@ -994,7 +981,7 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         item(key = "hint") {
             Text(
                 if (activeQuarter == 0) "点表头排序 · 表格可左右滑动查看全部数据"
-                else "当前为${quarterShortLabel(activeQuarter)}单节数据（不含场上五人置顶） · 点表头排序",
+                else "当前为${quarterShortLabel(activeQuarter)}单节数据 · 点表头排序",
                 fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
@@ -1036,6 +1023,65 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         item(key = "bg") { BackgroundCardView(s.background) }
     }
 }
+
+/** 场上五人页：场上五人 + 换上换下 + 场上五人本场累计技术统计（行序与场上卡一致） */
+@Composable
+private fun OnCourtScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
+    val listState = rememberLazyListState()
+    ScrollToTopOnTick(resetTick, listState)
+    val dataSource by vm.dataSource.collectAsState()
+    val teamLogos by vm.teamLogos.collectAsState()
+    val sortKey by vm.statSortKey.collectAsState()
+    val sortAsc by vm.statSortAsc.collectAsState()
+    // 换上换下：贝泰模式直播中用 OnCourt 连续快照差分（与场上五人真值一致）；
+    // 已结束场次没有快照序列，或官网模式，仍从官网 events 日志过滤。
+    // 篮球是倒计时——时钟数字越小越晚发生（越"刚换"），故「节次降序 + 时钟升序」排
+    val fromOnCourt = dataSource == SOURCE_BEITAI && s.courtSubstitutions.isNotEmpty()
+    val substitutions = remember(s.logs, s.courtSubstitutions, fromOnCourt) {
+        if (fromOnCourt) s.courtSubstitutions.asReversed()
+        else s.logs.filter { it.category == LogCategory.SUBSTITUTION }
+            .sortedWith(compareByDescending<LogEntry> { it.quarter }.thenBy { it.clock })
+    }
+    val homeOnCourt = remember(s.playerStats, s.onCourtHome) {
+        onCourtPlayerStats(s.playerStats.filter { it.side == 1 }, s.onCourtHome)
+    }
+    val awayOnCourt = remember(s.playerStats, s.onCourtAway) {
+        onCourtPlayerStats(s.playerStats.filter { it.side == 2 }, s.onCourtAway)
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "t_court") {
+            SectionTitle(if (dataSource == SOURCE_BEITAI) "场上五人（贝泰实时）" else "场上五人（官网推导）")
+        }
+        item(key = "court") { OnCourtCard(s, teamLogos) }
+        if (substitutions.isNotEmpty()) {
+            item(key = "t_subs") { SectionTitle("换上换下", note = "最新在上 · 共 ${substitutions.size} 次") }
+            item(key = "subs") { SubstitutionCard(substitutions, s, fromOnCourt, teamLogos) }
+        }
+        item(key = "t_home_court") { SectionTitle("场上五人数据 · 主队 ${s.homeTeam}") }
+        if (homeOnCourt.isEmpty()) item(key = "hc_empty") { EmptyHint("开赛后显示场上球员数据") }
+        else item(key = "hc_table") { PlayerStatTable(homeOnCourt, homeColorOf(s), sortKey, sortAsc, vm, sortable = false) }
+        item(key = "t_away_court") { SectionTitle("场上五人数据 · 客队 ${s.awayTeam}") }
+        if (awayOnCourt.isEmpty()) item(key = "ac_empty") { EmptyHint("开赛后显示场上球员数据") }
+        else item(key = "ac_table") { PlayerStatTable(awayOnCourt, awayColorOf(s), sortKey, sortAsc, vm, sortable = false) }
+        item(key = "hint") {
+            Text("球员行序与上方「场上五人」一致 · 全场技术统计请切到「数据统计」",
+                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp))
+        }
+    }
+}
+
+/** 按场上名单顺序取这 5 人的本场累计技术统计（playerId 优先，姓名兜底） */
+private fun onCourtPlayerStats(players: List<PlayerStat>, court: List<CourtPlayer>): List<PlayerStat> =
+    court.mapNotNull { cp ->
+        players.firstOrNull { p ->
+            (cp.playerId != null && p.playerId == cp.playerId) || p.name == cp.name
+        }
+    }
 
 @Composable
 private fun SectionTitle(text: String, note: String? = null, barColor: Color = MaterialTheme.colorScheme.primary) {
@@ -1156,6 +1202,7 @@ private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: B
 private fun PlayerStatTable(
     players: List<PlayerStat>, teamColor: Color,
     sortKey: String, sortAsc: Boolean, vm: MainViewModel,
+    sortable: Boolean = true,
 ) {
     val cellW = 52.dp
     val nameW = 84.dp
@@ -1169,25 +1216,25 @@ private fun PlayerStatTable(
                 // 固定区：号码 + 姓名（不随数据列横滑）
                 Column {
                     Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TableHeadCell("号", "number", numW, sortKey, sortAsc) { vm.sortByStat("number") }
-                        TableHeadCell("球员", "name", nameW, sortKey, sortAsc) { vm.sortByStat("name") }
+                        TableHeadCell("号", "number", numW, sortKey, sortAsc, sortable) { vm.sortByStat("number") }
+                        TableHeadCell("球员", "name", nameW, sortKey, sortAsc, sortable) { vm.sortByStat("name") }
                     }
                     players.forEach { p -> PlayerFixedCells(p, numW, nameW) }
                 }
                 // 滚动区：数据列（表头与数据行共享同一横向滚动状态，列始终对齐）
                 Column(Modifier.horizontalScroll(rememberScrollState())) {
                     Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TableHeadCell("得分", "points", cellW, sortKey, sortAsc) { vm.sortByStat("points") }
-                        TableHeadCell("篮板", "rebounds", cellW, sortKey, sortAsc) { vm.sortByStat("rebounds") }
-                        TableHeadCell("助攻", "assists", cellW, sortKey, sortAsc) { vm.sortByStat("assists") }
-                        TableHeadCell("抢断", "steals", cellW, sortKey, sortAsc) { vm.sortByStat("steals") }
-                        TableHeadCell("盖帽", "blocks", cellW, sortKey, sortAsc) { vm.sortByStat("blocks") }
-                        TableHeadCell("失误", "turnovers", cellW, sortKey, sortAsc) { vm.sortByStat("turnovers") }
-                        TableHeadCell("投篮", "fg", cellW, sortKey, sortAsc) { vm.sortByStat("fg") }
-                        TableHeadCell("三分", "tp", cellW, sortKey, sortAsc) { vm.sortByStat("tp") }
-                        TableHeadCell("罚球", "ft", cellW, sortKey, sortAsc) { vm.sortByStat("ft") }
-                        TableHeadCell("正负", "plusMinus", cellW, sortKey, sortAsc) { vm.sortByStat("plusMinus") }
-                        TableHeadCell("时间", "minutes", cellW, sortKey, sortAsc) { vm.sortByStat("minutes") }
+                        TableHeadCell("得分", "points", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("points") }
+                        TableHeadCell("篮板", "rebounds", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("rebounds") }
+                        TableHeadCell("助攻", "assists", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("assists") }
+                        TableHeadCell("抢断", "steals", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("steals") }
+                        TableHeadCell("盖帽", "blocks", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("blocks") }
+                        TableHeadCell("失误", "turnovers", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("turnovers") }
+                        TableHeadCell("投篮", "fg", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("fg") }
+                        TableHeadCell("三分", "tp", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("tp") }
+                        TableHeadCell("罚球", "ft", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("ft") }
+                        TableHeadCell("正负", "plusMinus", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("plusMinus") }
+                        TableHeadCell("时间", "minutes", cellW, sortKey, sortAsc, sortable) { vm.sortByStat("minutes") }
                     }
                     players.forEach { p -> PlayerDataCells(p, cellW) }
                 }
@@ -1228,18 +1275,16 @@ private fun PlayerDataCells(p: PlayerStat, w: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun TableHeadCell(
     text: String, key: String, w: androidx.compose.ui.unit.Dp,
-    sortKey: String, sortAsc: Boolean, onClick: () -> Unit,
+    sortKey: String, sortAsc: Boolean, sortable: Boolean = true, onClick: () -> Unit,
 ) {
-    val active = key == sortKey
+    val active = sortable && key == sortKey
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Box(
-        Modifier
-            .width(w)
-            .height(30.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    val modifier = Modifier
+        .width(w)
+        .height(30.dp)
+        .clip(RoundedCornerShape(4.dp))
+        .let { if (sortable) it.clickable(onClick = onClick) else it }
+    Box(modifier, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
             Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tint)
