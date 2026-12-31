@@ -307,6 +307,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 按当前排序键对全表严格排序；投篮/三分/罚球按命中数排，时间按秒数排。
      * 场上五人已在上方「场上五人」卡片单独展示，统计表不再置顶，保证表头箭头与行序完全一致。
      */
+    /** Top2 单项卡片点击：固定按该项降序，不来回切换升序 */
+    fun sortByStatDesc(key: String) {
+        if (_statSortKey.value != key || _statSortAsc.value) {
+            _statSortKey.value = key
+            _statSortAsc.value = false
+        }
+    }
+
     fun sortedStats(list: List<PlayerStat>): List<PlayerStat> {
         val key = _statSortKey.value
         val asc = _statSortAsc.value

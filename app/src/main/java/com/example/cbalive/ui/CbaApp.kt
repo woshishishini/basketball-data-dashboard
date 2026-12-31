@@ -1162,13 +1162,25 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
             item(key = "home_empty") {
                 EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
             }
-        } else item(key = "home_table") { PlayerStatTable(homePlayers, homeColorOf(s), sortKey, sortAsc, vm) }
+        } else {
+            item(key = "home_top2") {
+                StatTop2Card(homePlayers, homeColorOf(s), "主队 ${s.homeTeam}",
+                    if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节", sortKey, vm)
+            }
+            item(key = "home_table") { PlayerStatTable(homePlayers, homeColorOf(s), sortKey, sortAsc, vm) }
+        }
         item(key = "t_away") { SectionTitle("球员数据 · 客队 ${s.awayTeam}（$scopeSuffix）") }
         if (awayPlayers.isEmpty()) {
             item(key = "away_empty") {
                 EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
             }
-        } else item(key = "away_table") { PlayerStatTable(awayPlayers, awayColorOf(s), sortKey, sortAsc, vm) }
+        } else {
+            item(key = "away_top2") {
+                StatTop2Card(awayPlayers, awayColorOf(s), "客队 ${s.awayTeam}",
+                    if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节", sortKey, vm)
+            }
+            item(key = "away_table") { PlayerStatTable(awayPlayers, awayColorOf(s), sortKey, sortAsc, vm) }
+        }
         item(key = "hint") {
             Text(
                 if (activeQuarter == 0) "点表头排序 · 表格可左右滑动查看全部数据"
@@ -1384,6 +1396,104 @@ private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: B
             if (subs.size > 8) Text("… 另有 ${subs.size - 8} 次（更早）", fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** 单项 Top2 统计口径：与球员数据表列一一对应，投篮/三分/罚球按命中数排 */
+private data class StatTop2Metric(
+    val label: String,
+    val sortKey: String,
+    val num: (PlayerStat) -> Int,
+    val text: (PlayerStat) -> String,
+)
+
+private val StatTop2Metrics = listOf(
+    StatTop2Metric("得分", "points", { it.points }, { it.points.toString() }),
+    StatTop2Metric("篮板", "rebounds", { it.rebounds }, { it.rebounds.toString() }),
+    StatTop2Metric("助攻", "assists", { it.assists }, { it.assists.toString() }),
+    StatTop2Metric("抢断", "steals", { it.steals }, { it.steals.toString() }),
+    StatTop2Metric("盖帽", "blocks", { it.blocks }, { it.blocks.toString() }),
+    StatTop2Metric("失误", "turnovers", { it.turnovers }, { it.turnovers.toString() }),
+    StatTop2Metric("投篮", "fg", { it.fgMade }, { if (it.fgAttempt > 0) "${it.fgMade}/${it.fgAttempt}" else "—" }),
+    StatTop2Metric("三分", "tp", { it.tpMade }, { if (it.tpAttempt > 0) "${it.tpMade}/${it.tpAttempt}" else "—" }),
+    StatTop2Metric("罚球", "ft", { it.ftMade }, { if (it.ftAttempt > 0) "${it.ftMade}/${it.ftAttempt}" else "—" }),
+    StatTop2Metric("正负", "plusMinus", { it.plusMinus },
+        { if (it.plusMinus > 0) "+${it.plusMinus}" else it.plusMinus.toString() }),
+)
+
+/** 大表格上端的单项 Top2 卡片：按当前统计范围（本场/单节）提取每项前两名，点卡片按该项降序排表 */
+@Composable
+private fun StatTop2Card(
+    players: List<PlayerStat>, accent: Color, title: String, scope: String,
+    sortKey: String, vm: MainViewModel,
+) {
+    val cfg = LocalConfiguration.current
+    val cols = if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 720) 5 else 2
+    val items = remember(players) {
+        StatTop2Metrics.mapNotNull { m ->
+            val top2 = players.sortedWith(compareByDescending<PlayerStat>(m.num).thenBy { it.name }).take(2)
+            if (top2.isEmpty() || top2.all { m.num(it) == 0 }) null else m to top2
+        }
+    }
+    AppCard(Modifier.fillMaxWidth()) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(accent))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("$title · 单项 Top2", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(scope, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (items.isEmpty()) {
+                EmptyHint("暂无单项数据")
+            } else {
+                items.chunked(cols).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { (m, top2) ->
+                            StatTop2MetricCell(m, top2, accent, active = sortKey == m.sortKey,
+                                modifier = Modifier.weight(1f)) { vm.sortByStatDesc(m.sortKey) }
+                        }
+                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Spacer(Modifier.height(2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTop2MetricCell(
+    m: StatTop2Metric, top2: List<PlayerStat>, accent: Color, active: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, if (active) accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(m.label, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(3.dp))
+        top2.forEachIndexed { idx, p ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${idx + 1}", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                    color = if (idx == 0) accent else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.width(11.dp))
+                Text(p.name, fontSize = 11.sp, fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(3.dp))
+                Text(m.text(p), style = TnumStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                    color = if (idx == 0) accent else MaterialTheme.colorScheme.onSurfaceVariant))
+            }
         }
     }
 }
