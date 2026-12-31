@@ -122,265 +122,269 @@ fun CbaApp(vm: MainViewModel) {
     val previewInsight by vm.previewInsight.collectAsState()
     val teamLogos by vm.teamLogos.collectAsState()
     val lineupGame by vm.lineupGame.collectAsState()
-    var showSettings by remember { mutableStateOf(false) }
-    // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
-    var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
-    fun tapTab(key: Int) {
-        resetTicks = resetTicks + (key to (resetTicks[key] ?: 0) + 1)
-    }
-    fun matchTabResetKey(page: Int) = when (page) {
-        0 -> TAB_RESET_MATCH_LOG
-        1 -> TAB_RESET_MATCH_COURT
-        else -> TAB_RESET_MATCH_STATS
-    }
-
-    // 主界面底部 3 Tab 与比赛详情 3 Tab 均支持左右滑动切换：
-    // 点击 Tab 只改 ViewModel 的 screen/tab，由 LaunchedEffect 驱动 Pager 动画；
-    // 滑动结束后 settledPage 同步回 ViewModel，双向不抖动。
-    val rootPager = rememberPagerState(initialPage = screen.coerceIn(0, 2), pageCount = { 3 })
-    val matchPager = rememberPagerState(initialPage = tab.coerceIn(0, 2), pageCount = { 3 })
-    LaunchedEffect(screen) {
-        if (screen in 0..2 && rootPager.currentPage != screen) rootPager.animateScrollToPage(screen)
-    }
-    LaunchedEffect(rootPager.settledPage) {
-        val p = rootPager.settledPage
-        if (screen in 0..2 && p != screen) {
-            vm.navigate(p)
-            tapTab(p)
-        }
-    }
-    LaunchedEffect(tab) {
-        if (matchPager.currentPage != tab) matchPager.animateScrollToPage(tab)
-    }
-    LaunchedEffect(matchPager.settledPage) {
-        val p = matchPager.settledPage
-        if (p != tab) {
-            vm.setTab(p)
-            tapTab(matchTabResetKey(p))
-        }
-    }
-
-    // 手势/物理返回：前瞻/名单回来源页、子页面回上一层，顶层 tab 交给系统退出
-    BackHandler(enabled = screen == SCREEN_PREVIEW || screen == SCREEN_LINEUP || screen == SCREEN_MATCH
-        || screen == SCREEN_PLAYER || (screen == SCREEN_TEAMS && selectedTeam != null)) {
-        vm.onBack()
-    }
-
     val today = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     }
     LaunchedEffect(Unit) { vm.loadSchedules(today) }
+    // 横竖屏切换时重建 UI 组合树，清除 HorizontalPager / 横向滚动状态中残留的旧尺寸偏移；
+    // ViewModel 中的 screen/tab/比赛数据保留，旋转后仍停留在当前页面。
+    val orientation = LocalConfiguration.current.orientation
+    key(orientation) {
+        var showSettings by remember { mutableStateOf(false) }
+        // 每个 tab 的「回到起始位」信号：重复点击同一个 tab 时递增
+        var resetTicks by remember { mutableStateOf(emptyMap<Int, Int>()) }
+        fun tapTab(key: Int) {
+            resetTicks = resetTicks + (key to (resetTicks[key] ?: 0) + 1)
+        }
+        fun matchTabResetKey(page: Int) = when (page) {
+            0 -> TAB_RESET_MATCH_LOG
+            1 -> TAB_RESET_MATCH_COURT
+            else -> TAB_RESET_MATCH_STATS
+        }
 
-    Scaffold(
-        topBar = {
-            if (screen == SCREEN_PREVIEW) {
-                // 前瞻页独立顶栏：左上角返回与系统返回手势共用 closePreview()
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    title = { Text("赛前前瞻", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
-                    navigationIcon = {
-                        IconButton(onClick = { vm.closePreview() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        val rc = previewInsight?.roundCn.orEmpty()
-                        if (rc.isNotBlank()) {
-                            Box(
-                                Modifier.padding(end = 12.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.11f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(rc, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    },
-                )
-            } else if (screen == SCREEN_LINEUP) {
-                // 两队12人名单页独立顶栏：左上角返回与系统返回手势共用 closeLineup()
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    title = {
-                        Column {
-                            Text("上场球员名单", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            if (lineupGame != null) {
-                                Text("${lineupGame!!.home} vs ${lineupGame!!.away}",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { vm.closeLineup() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { vm.reloadLineup() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新名单")
-                        }
-                    },
-                )
-            } else if (screen != SCREEN_PLAYER) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                    title = {
-                        Column {
-                            Text("CBA 赛场数据", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            if (screen == SCREEN_MATCH && state.homeTeam.isNotBlank()) {
-                                Text("${state.homeTeam} vs ${state.awayTeam}",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { vm.refreshCurrent() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新")
-                        }
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "设置")
-                        }
-                        if (screen == SCREEN_MATCH) {
-                            TextButton(onClick = { vm.backToPicker() }) { Text("返回") }
-                        }
-                    },
-                )
+        // 主界面底部 3 Tab 与比赛详情 3 Tab 均支持左右滑动切换：
+        // 点击 Tab 只改 ViewModel 的 screen/tab，由 LaunchedEffect 驱动 Pager 动画；
+        // 滑动结束后 settledPage 同步回 ViewModel，双向不抖动。
+        val rootPager = rememberPagerState(initialPage = screen.coerceIn(0, 2), pageCount = { 3 })
+        val matchPager = rememberPagerState(initialPage = tab.coerceIn(0, 2), pageCount = { 3 })
+        LaunchedEffect(screen) {
+            if (screen in 0..2 && rootPager.currentPage != screen) rootPager.animateScrollToPage(screen)
+        }
+        LaunchedEffect(rootPager.settledPage) {
+            val p = rootPager.settledPage
+            if (screen in 0..2 && p != screen) {
+                vm.navigate(p)
+                tapTab(p)
             }
-        },
-        bottomBar = {
-            if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW
-                && screen != SCREEN_LINEUP) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                ) {
-                    val itemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        LaunchedEffect(tab) {
+            if (matchPager.currentPage != tab) matchPager.animateScrollToPage(tab)
+        }
+        LaunchedEffect(matchPager.settledPage) {
+            val p = matchPager.settledPage
+            if (p != tab) {
+                vm.setTab(p)
+                tapTab(matchTabResetKey(p))
+            }
+        }
+
+        // 手势/物理返回：前瞻/名单回来源页、子页面回上一层，顶层 tab 交给系统退出
+        BackHandler(enabled = screen == SCREEN_PREVIEW || screen == SCREEN_LINEUP || screen == SCREEN_MATCH
+            || screen == SCREEN_PLAYER || (screen == SCREEN_TEAMS && selectedTeam != null)) {
+            vm.onBack()
+        }
+
+        Scaffold(
+            topBar = {
+                if (screen == SCREEN_PREVIEW) {
+                    // 前瞻页独立顶栏：左上角返回与系统返回手势共用 closePreview()
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                        title = { Text("赛前前瞻", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
+                        navigationIcon = {
+                            IconButton(onClick = { vm.closePreview() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            val rc = previewInsight?.roundCn.orEmpty()
+                            if (rc.isNotBlank()) {
+                                Box(
+                                    Modifier.padding(end = 12.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.11f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(rc, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        },
                     )
-                    NavigationBarItem(
-                        selected = rootPager.currentPage == SCREEN_TODAY,
-                        onClick = { vm.navigate(SCREEN_TODAY); tapTab(SCREEN_TODAY) },
-                        icon = { Icon(Icons.Outlined.Event, null, Modifier.size(22.dp)) },
-                        label = { Text("今日", fontSize = 11.sp) },
-                        colors = itemColors,
+                } else if (screen == SCREEN_LINEUP) {
+                    // 两队12人名单页独立顶栏：左上角返回与系统返回手势共用 closeLineup()
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                        title = {
+                            Column {
+                                Text("上场球员名单", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                if (lineupGame != null) {
+                                    Text("${lineupGame!!.home} vs ${lineupGame!!.away}",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { vm.closeLineup() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { vm.reloadLineup() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "刷新名单")
+                            }
+                        },
                     )
-                    NavigationBarItem(
-                        selected = rootPager.currentPage == SCREEN_HISTORY,
-                        onClick = { vm.navigate(SCREEN_HISTORY); tapTab(SCREEN_HISTORY) },
-                        icon = { Icon(Icons.Outlined.History, null, Modifier.size(22.dp)) },
-                        label = { Text("历史", fontSize = 11.sp) },
-                        colors = itemColors,
-                    )
-                    NavigationBarItem(
-                        selected = rootPager.currentPage == SCREEN_TEAMS,
-                        onClick = { vm.onTeamsTabClick(); tapTab(SCREEN_TEAMS) },
-                        icon = { Icon(Icons.Outlined.Groups, null, Modifier.size(22.dp)) },
-                        label = { Text("球队", fontSize = 11.sp) },
-                        colors = itemColors,
+                } else if (screen != SCREEN_PLAYER) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                        title = {
+                            Column {
+                                Text("CBA 赛场数据", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                if (screen == SCREEN_MATCH && state.homeTeam.isNotBlank()) {
+                                    Text("${state.homeTeam} vs ${state.awayTeam}",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { vm.refreshCurrent() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                            }
+                            IconButton(onClick = { showSettings = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "设置")
+                            }
+                            if (screen == SCREEN_MATCH) {
+                                TextButton(onClick = { vm.backToPicker() }) { Text("返回") }
+                            }
+                        },
                     )
                 }
-            }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            error?.let { msg ->
-                Snackbar(modifier = Modifier.padding(8.dp), action = {
-                    TextButton(onClick = { vm.clearError() }) { Text("知道了") }
-                }) { Text(msg) }
-            }
+            },
+            bottomBar = {
+                if (screen != SCREEN_MATCH && screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW
+                    && screen != SCREEN_LINEUP) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        val itemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        NavigationBarItem(
+                            selected = rootPager.currentPage == SCREEN_TODAY,
+                            onClick = { vm.navigate(SCREEN_TODAY); tapTab(SCREEN_TODAY) },
+                            icon = { Icon(Icons.Outlined.Event, null, Modifier.size(22.dp)) },
+                            label = { Text("今日", fontSize = 11.sp) },
+                            colors = itemColors,
+                        )
+                        NavigationBarItem(
+                            selected = rootPager.currentPage == SCREEN_HISTORY,
+                            onClick = { vm.navigate(SCREEN_HISTORY); tapTab(SCREEN_HISTORY) },
+                            icon = { Icon(Icons.Outlined.History, null, Modifier.size(22.dp)) },
+                            label = { Text("历史", fontSize = 11.sp) },
+                            colors = itemColors,
+                        )
+                        NavigationBarItem(
+                            selected = rootPager.currentPage == SCREEN_TEAMS,
+                            onClick = { vm.onTeamsTabClick(); tapTab(SCREEN_TEAMS) },
+                            icon = { Icon(Icons.Outlined.Groups, null, Modifier.size(22.dp)) },
+                            label = { Text("球队", fontSize = 11.sp) },
+                            colors = itemColors,
+                        )
+                    }
+                }
+            },
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                error?.let { msg ->
+                    Snackbar(modifier = Modifier.padding(8.dp), action = {
+                        TextButton(onClick = { vm.clearError() }) { Text("知道了") }
+                    }) { Text(msg) }
+                }
 
-            val pullState = rememberPullRefreshState(
-                refreshing = refreshing,
-                onRefresh = { vm.refreshCurrent() },
-            )
-            Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
-                when (screen) {
-                    SCREEN_TODAY, SCREEN_HISTORY, SCREEN_TEAMS -> {
-                        HorizontalPager(state = rootPager, modifier = Modifier.fillMaxSize()) { page ->
-                            when (page) {
-                                SCREEN_TODAY -> GamePicker(schedules, previews, loading,
-                                    lineups = lineups,
-                                    teamLogos = teamLogos,
-                                    resetTick = resetTicks[SCREEN_TODAY] ?: 0,
-                                    onPick = { vm.loadMatch(it) },
-                                    onPreview = { vm.openPreview(it) },
-                                    onLineup = { vm.openLineup(it) })
-                                SCREEN_HISTORY -> HistoryScreen(vm, resetTicks[SCREEN_HISTORY] ?: 0)
-                                SCREEN_TEAMS -> TeamsScreen(vm, resetTicks[SCREEN_TEAMS] ?: 0)
+                val pullState = rememberPullRefreshState(
+                    refreshing = refreshing,
+                    onRefresh = { vm.refreshCurrent() },
+                )
+                Box(Modifier.fillMaxSize().pullRefresh(pullState, enabled = screen != SCREEN_PLAYER && screen != SCREEN_PREVIEW)) {
+                    when (screen) {
+                        SCREEN_TODAY, SCREEN_HISTORY, SCREEN_TEAMS -> {
+                            HorizontalPager(state = rootPager, modifier = Modifier.fillMaxSize()) { page ->
+                                when (page) {
+                                    SCREEN_TODAY -> GamePicker(schedules, previews, loading,
+                                        lineups = lineups,
+                                        teamLogos = teamLogos,
+                                        resetTick = resetTicks[SCREEN_TODAY] ?: 0,
+                                        onPick = { vm.loadMatch(it) },
+                                        onPreview = { vm.openPreview(it) },
+                                        onLineup = { vm.openLineup(it) })
+                                    SCREEN_HISTORY -> HistoryScreen(vm, resetTicks[SCREEN_HISTORY] ?: 0)
+                                    SCREEN_TEAMS -> TeamsScreen(vm, resetTicks[SCREEN_TEAMS] ?: 0)
+                                }
                             }
                         }
-                    }
-                    SCREEN_LINEUP -> LineupDetailScreen(vm, teamLogos)
-                    SCREEN_PLAYER -> PlayerCardScreen(vm)
-                    SCREEN_PREVIEW -> PreviewInsightScreen(vm)
-                    SCREEN_MATCH -> Column(Modifier.fillMaxSize()) {
-                        ScoreBar(state, teamLogos)
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shadowElevation = 0.dp,
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(3.dp)) {
-                                listOf(0 to "实时日志", 1 to "场上五人", 2 to "数据统计").forEach { (idx, label) ->
-                                    val selected = matchPager.currentPage == idx
-                                    Box(
-                                        Modifier.weight(1f).height(36.dp)
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                            .clickable {
-                                                vm.setTab(idx)
-                                                tapTab(matchTabResetKey(idx))
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        SCREEN_LINEUP -> LineupDetailScreen(vm, teamLogos)
+                        SCREEN_PLAYER -> PlayerCardScreen(vm)
+                        SCREEN_PREVIEW -> PreviewInsightScreen(vm)
+                        SCREEN_MATCH -> Column(Modifier.fillMaxSize()) {
+                            ScoreBar(state, teamLogos)
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shadowElevation = 0.dp,
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(3.dp)) {
+                                    listOf(0 to "实时日志", 1 to "场上五人", 2 to "数据统计").forEach { (idx, label) ->
+                                        val selected = matchPager.currentPage == idx
+                                        Box(
+                                            Modifier.weight(1f).height(36.dp)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                                .clickable {
+                                                    vm.setTab(idx)
+                                                    tapTab(matchTabResetKey(idx))
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        HorizontalPager(
-                            state = matchPager,
-                            modifier = Modifier.fillMaxSize().weight(1f),
-                        ) { page ->
-                            when (page) {
-                                0 -> {
-                                    FilterBar(sideFilter, catFilter, vm)
-                                    LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
+                            HorizontalPager(
+                                state = matchPager,
+                                modifier = Modifier.fillMaxSize().weight(1f),
+                            ) { page ->
+                                when (page) {
+                                    0 -> Column(Modifier.fillMaxSize()) {
+                                        FilterBar(sideFilter, catFilter, vm)
+                                        LogList(vm, state, resetTicks[TAB_RESET_MATCH_LOG] ?: 0)
+                                    }
+                                    1 -> OnCourtScreen(state, vm, resetTicks[TAB_RESET_MATCH_COURT] ?: 0)
+                                    else -> StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
                                 }
-                                1 -> OnCourtScreen(state, vm, resetTicks[TAB_RESET_MATCH_COURT] ?: 0)
-                                else -> StatsScreen(state, vm, resetTicks[TAB_RESET_MATCH_STATS] ?: 0)
                             }
                         }
                     }
+                    PullRefreshIndicator(
+                        refreshing = refreshing,
+                        state = pullState,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
                 }
-                PullRefreshIndicator(
-                    refreshing = refreshing,
-                    state = pullState,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
             }
         }
-    }
 
-    if (showSettings) {
-        SettingsDialog(
-            current = dataSource,
-            keepScreenOn = keepScreenOn,
-            pollMs = pollMs,
-            themeMode = themeMode,
-            onSelect = { vm.setDataSource(it) },
-            onKeepScreenOn = { vm.setKeepScreenOn(it) },
-            onPollMs = { vm.setPollMs(it) },
-            onThemeMode = { vm.setThemeMode(it) },
-            onDismiss = { showSettings = false },
-        )
+        if (showSettings) {
+            SettingsDialog(
+                current = dataSource,
+                keepScreenOn = keepScreenOn,
+                pollMs = pollMs,
+                themeMode = themeMode,
+                onSelect = { vm.setDataSource(it) },
+                onKeepScreenOn = { vm.setKeepScreenOn(it) },
+                onPollMs = { vm.setPollMs(it) },
+                onThemeMode = { vm.setThemeMode(it) },
+                onDismiss = { showSettings = false },
+            )
+        }
     }
 }
 
