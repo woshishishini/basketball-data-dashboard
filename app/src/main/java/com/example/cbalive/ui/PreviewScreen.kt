@@ -631,7 +631,7 @@ private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color
             }
         }
         Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1.05f)) {
+        Column(Modifier.weight(0.95f)) {
             Text(
                 p.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -653,16 +653,20 @@ private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color
             }
         }
         Spacer(Modifier.width(4.dp))
-        Row(Modifier.weight(1.6f)) {
+        Row(Modifier.weight(2.0f)) {
             listOf(
                 "得分" to p.points, "篮板" to p.rebounds, "助攻" to p.assists,
                 "抢断" to p.steals, "盖帽" to p.blocks,
-            ).forEach { (label, value) ->
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            ).forEachIndexed { idx, (label, value) ->
+                // 得分通常为两位数+小数（如 11.5），比其他列多占一个字符，需要更宽的列避免末位被裁切
+                Column(
+                    Modifier.weight(if (idx == 0) 1.3f else 1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        value, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        value, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
                         textAlign = TextAlign.Center,
                     )
