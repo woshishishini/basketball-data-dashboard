@@ -1,5 +1,6 @@
 package com.example.cbalive.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -688,6 +690,10 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
     val lineup = lineups[g.scheduleId]
     val homeLogo = resolveTeamLogo(teamLogos, g.home)
     val awayLogo = resolveTeamLogo(teamLogos, g.away)
+    // 横屏（或宽屏平板）每排 6 人；竖屏保持每排 3 人
+    val cfg = LocalConfiguration.current
+    val landscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 720
+    val gridColumns = if (landscape) 6 else 3
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -762,12 +768,12 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
                     modifier = Modifier.padding(horizontal = 4.dp))
             }
             item(key = "home") {
-                LineupTeamCard(g.home, homeLogo, lineup.home.players, DefaultHomeColor) { p ->
+                LineupTeamCard(g.home, homeLogo, lineup.home.players, DefaultHomeColor, gridColumns) { p ->
                     vm.openLineupPlayer(p, g.home, true)
                 }
             }
             item(key = "away") {
-                LineupTeamCard(g.away, awayLogo, lineup.away.players, DefaultAwayColor) { p ->
+                LineupTeamCard(g.away, awayLogo, lineup.away.players, DefaultAwayColor, gridColumns) { p ->
                     vm.openLineupPlayer(p, g.away, false)
                 }
             }
@@ -785,7 +791,7 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
                             }
                             if (showUnplay) {
                                 Spacer(Modifier.height(8.dp))
-                                unplay.chunked(2).forEach { row ->
+                                unplay.chunked(if (landscape) 4 else 2).forEach { row ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         row.forEach { p ->
                                             Column(Modifier.weight(1f)) {
@@ -812,6 +818,7 @@ private fun LineupDetailScreen(vm: MainViewModel, teamLogos: Map<String, String>
 @Composable
 private fun LineupTeamCard(
     title: String, logo: String, players: List<LineupPlayer>, accent: Color,
+    columns: Int = 3,
     onPlayerClick: (LineupPlayer) -> Unit,
 ) {
     AppCard(Modifier.fillMaxWidth()) {
@@ -832,12 +839,12 @@ private fun LineupTeamCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 14.dp, bottom = 14.dp))
             } else {
-                players.chunked(3).forEach { row ->
+                players.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                         row.forEach { p ->
                             LineupPlayerCell(p, accent, Modifier.weight(1f), onClick = { onPlayerClick(p) })
                         }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
