@@ -389,6 +389,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 从赛前前瞻（焦点球员 / 上一场重点球员）进入大头像资料卡：用官网大名单补齐的头像与 playerId 直接上屏 */
+    fun openPreviewPlayer(name: String, number: String, picUrl: String, playerId: Long, teamName: String) {
+        playerFromScreen = SCREEN_PREVIEW
+        _playerCardTitle.value = teamName
+        val fallback = RosterPlayer(
+            playerId = playerId,
+            name = name,
+            number = number,
+            picUrl = picUrl,
+        )
+        _rosterScrollRestore.value = 0 to 0
+        _roster.value = listOf(fallback)
+        _selectedPlayerIndex.value = 0
+        _playerSeasonStats.value = emptyList()
+        _screen.value = SCREEN_PLAYER
+        if (playerId != 0L) loadSeasonStats(playerId)
+    }
+
     /** 拉球员生涯赛季数据；切人时取消上一次请求 */
     private fun loadSeasonStats(playerId: Long) {
         seasonStatsJob?.cancel()
@@ -404,16 +422,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 返回：从名单页进入的回名单页，从花名册进入的回花名册并记住最后查看的球员 */
+    /** 返回：从名单页进入的回名单页，从赛前前瞻进入的回前瞻页，从花名册进入的回花名册并记住最后查看的球员 */
     fun closePlayer() {
-        if (playerFromScreen == SCREEN_LINEUP) {
+        if (playerFromScreen == SCREEN_LINEUP || playerFromScreen == SCREEN_PREVIEW) {
+            val backTo = playerFromScreen
             seasonStatsJob?.cancel()
             _playerSeasonStats.value = emptyList()
             _playerCardTitle.value = ""
             _selectedPlayerIndex.value = -1
             _roster.value = emptyList()
             playerFromScreen = SCREEN_TEAMS
-            _screen.value = SCREEN_LINEUP
+            _screen.value = backTo
             return
         }
         val lastIdx = _selectedPlayerIndex.value

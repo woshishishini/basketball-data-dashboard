@@ -3,6 +3,7 @@ package com.example.cbalive.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -106,7 +107,7 @@ fun PreviewInsightScreen(vm: MainViewModel) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val data = insight
         when {
-            data != null -> PreviewContent(data)
+            data != null -> PreviewContent(data, vm)
             loading -> Column(
                 Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -132,7 +133,7 @@ fun PreviewInsightScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun PreviewContent(d: PreviewInsight) {
+private fun PreviewContent(d: PreviewInsight, vm: MainViewModel) {
     val (homeC, awayC) = remember(d.homeTeam, d.awayTeam) { pvColors(d.homeTeam, d.awayTeam) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         HeroCard(d, homeC, awayC)
@@ -153,11 +154,15 @@ private fun PreviewContent(d: PreviewInsight) {
                     f.home?.let { p ->
                         if (!first) PvDivider()
                         first = false
-                        FocusPlayerRow(p, d.homeTeam, d.homeLogo, homeC)
+                        FocusPlayerRow(p, d.homeTeam, d.homeLogo, homeC) {
+                            vm.openPreviewPlayer(p.name, p.number, p.logo, p.playerId, d.homeTeam)
+                        }
                     }
                     f.away?.let { p ->
                         if (!first) PvDivider()
-                        FocusPlayerRow(p, d.awayTeam, d.awayLogo, awayC)
+                        FocusPlayerRow(p, d.awayTeam, d.awayLogo, awayC) {
+                            vm.openPreviewPlayer(p.name, p.number, p.logo, p.playerId, d.awayTeam)
+                        }
                     }
                 }
             }
@@ -256,12 +261,12 @@ private fun PreviewContent(d: PreviewInsight) {
                 d.homeLastGame?.let { g ->
                     if (!first) PvDivider()
                     first = false
-                    LastGameBlock(g, homeC)
+                    LastGameBlock(g, homeC) { vm.openPreviewPlayer(it.name, it.number, it.picUrl, it.playerId, g.team) }
                 }
                 d.awayLastGame?.let { g ->
                     if (!first) PvDivider()
                     first = false
-                    LastGameBlock(g, awayC)
+                    LastGameBlock(g, awayC) { vm.openPreviewPlayer(it.name, it.number, it.picUrl, it.playerId, g.team) }
                 }
             }
         }
@@ -608,10 +613,10 @@ private fun TrackBar(fraction: Float, color: Color, alpha: Float, alignEnd: Bool
 // ---------------- 焦点球员（官网 /api/player/focus） ----------------
 
 @Composable
-private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color: Color) {
+private fun FocusPlayerRow(p: FocusPlayer, team: String, teamLogo: String, color: Color, onClick: () -> Unit) {
     var avatarFailed by remember(p.logo) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -738,7 +743,7 @@ private fun StarColumn(team: String, stars: List<PreviewStar>, color: Color, mod
 // ---------------- 上一场表现 ----------------
 
 @Composable
-private fun LastGameBlock(g: PreviewLastGame, color: Color) {
+private fun LastGameBlock(g: PreviewLastGame, color: Color, onPlayerClick: (PreviewLastPlayer) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(color))
@@ -768,7 +773,7 @@ private fun LastGameBlock(g: PreviewLastGame, color: Color) {
         Spacer(Modifier.height(2.dp))
         g.players.forEachIndexed { i, p ->
             if (i > 0) PvDivider()
-            LastPlayerRow(p, color)
+            LastPlayerRow(p, color, onClick = { onPlayerClick(p) })
         }
         val foot = "${g.date} ${if (g.isAway) "客场" else "主场"} ${g.margin} 分" +
             (if (g.win) (if (g.margin <= 5) "险胜" else "取胜") else "不敌") +
@@ -781,16 +786,29 @@ private fun LastGameBlock(g: PreviewLastGame, color: Color) {
 }
 
 @Composable
-private fun LastPlayerRow(p: PreviewLastPlayer, color: Color) {
+private fun LastPlayerRow(p: PreviewLastPlayer, color: Color, onClick: () -> Unit) {
+    var avatarFailed by remember(p.picUrl) { mutableStateOf(false) }
+    val showAvatar = p.picUrl.isNotBlank() && !avatarFailed
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = 0.12f)),
+            Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (showAvatar) MaterialTheme.colorScheme.surface else color.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(p.number.ifBlank { "-" }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = color)
+            if (showAvatar) {
+                AsyncImage(
+                    model = p.picUrl,
+                    contentDescription = p.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+                    onError = { avatarFailed = true },
+                )
+            } else {
+                Text(p.number.ifBlank { "-" }, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = color)
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

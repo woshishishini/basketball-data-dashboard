@@ -801,15 +801,30 @@ class Repository {
         val homePrev = prevFinished(all, game.home, before, sid, 3)
         val awayPrev = prevFinished(all, game.away, before, sid, 3)
 
-        val (focus, loaded) = coroutineScope {
+        val (focus, rosterPair, loaded) = coroutineScope {
                 val focusDeferred = async(Dispatchers.IO) { runCatching { playerFocus(sid) }.getOrNull() }
+                val rosterDeferred = async(Dispatchers.IO) { runCatching { scheduleRoster(sid) }.getOrNull() }
                 val rows = (homePrev.map { it to game.home } + awayPrev.map { it to game.away }).map { (m, team) ->
                     async(Dispatchers.IO) {
                         Triple(m, team, runCatching { beitaiSummary(m.scheduleId) }.getOrNull())
                     }
                 }.awaitAll()
-                focusDeferred.await() to rows
+                Triple(focusDeferred.await(), rosterDeferred.await(), rows)
             }
+
+        // 官网本场大名单：为「上一场表现」的重点球员补齐头像与 playerId，点击可进入大头像资料卡
+        fun normPlayerName(s: String) = s.replace("·", "").replace("•", "")
+            .replace(" ", "").replace("\u00A0", "").trim()
+        val rosterPlayers = rosterPair?.let { it.first + it.second }.orEmpty()
+        fun matchRoster(name: String): RosterPlayer? {
+            val target = normPlayerName(name)
+            if (target.isBlank()) return null
+            return rosterPlayers.firstOrNull { normPlayerName(it.name) == target }
+                ?: rosterPlayers.firstOrNull {
+                    val n = normPlayerName(it.name)
+                    n.length >= 2 && target.length >= 2 && (n.contains(target) || target.contains(n))
+                }
+        }
 
         fun rowsOf(m: BeitaiMatch, team: String, sum: BeitaiParser.SummaryResult?): List<PlayerStat> {
             if (sum == null) return emptyList()
@@ -829,10 +844,13 @@ class Repository {
             val top = rowsOf(first, team, sum).filter { it.minutes.isNotBlank() }
                 .sortedWith(compareByDescending<PlayerStat> { it.points }.thenByDescending { mins(it.minutes) })
                 .take(3)
-                .map {
+                .map { st ->
+                    val hit = matchRoster(st.name)
                     PreviewLastPlayer(
-                        it.name, it.number, it.minutes, it.points, it.rebounds,
-                        it.assists, it.steals, it.blocks, it.fgMade, it.fgAttempt,
+                        st.name, st.number, st.minutes, st.points, st.rebounds,
+                        st.assists, st.steals, st.blocks, st.fgMade, st.fgAttempt,
+                        picUrl = hit?.picUrl.orEmpty(),
+                        playerId = hit?.playerId ?: 0L,
                     )
                 }
             val isAway = first.home != team
@@ -849,6 +867,12 @@ class Repository {
 
         val homeLast = buildLast(game.home, homePrev)
         val awayLast = buildLast(game.away, awayPrev)
+        val focusWithIds = focus?.let {
+            PlayerFocus(
+                home = it.home?.let { p -> p.copy(playerId = matchRoster(p.name)?.playerId ?: 0L) },
+                away = it.away?.let { p -> p.copy(playerId = matchRoster(p.name)?.playerId ?: 0L) },
+            )
+        }
 
         fun loadedRows(team: String, list: List<BeitaiMatch>): List<List<PlayerStat>> =
             list.mapNotNull { m ->
@@ -906,7 +930,7 @@ class Repository {
             seasonScheduleLoaded = all.isNotEmpty(),
             homeStreak = streakText(game.home),
             awayStreak = streakText(game.away),
-            focus = focus,
+            focus = focusWithIds,
         )
     }
 

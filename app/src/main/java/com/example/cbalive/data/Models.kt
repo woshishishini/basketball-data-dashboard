@@ -290,6 +290,7 @@ data class FocusPlayer(
     val assists: String = "",
     val steals: String = "",
     val blocks: String = "",
+    val playerId: Long = 0L,      // 官网大名单 playerId，用于进入球员资料卡加载生涯数据
 )
 
 data class PlayerFocus(
@@ -398,6 +399,8 @@ data class PreviewLastPlayer(
     val blocks: Int,
     val fgMade: Int,
     val fgAttempt: Int,
+    val picUrl: String = "",      // 官网大名单头像（/api/schedules/getPlayersByScheduleId）
+    val playerId: Long = 0L,      // 官网 playerId，用于进入球员资料卡加载生涯数据
 )
 
 /** 近期缺阵：赛季轮换球员（场均 ≥15 分钟）连续 N 场 0 出场（出场记录推断，非官方伤情） */
