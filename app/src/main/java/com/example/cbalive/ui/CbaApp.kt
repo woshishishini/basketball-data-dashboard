@@ -1517,7 +1517,7 @@ private fun StatTop2CompareCard(
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             homeTop.forEachIndexed { idx, p ->
-                                StatTopPersonLine(idx + 1, p.name, m.text(p), homeColor, idx == 0)
+                                StatTopPersonLine(p.number, p.name, m.text(p), homeColor, idx == 0)
                             }
                         }
                         Text(
@@ -1529,7 +1529,7 @@ private fun StatTop2CompareCard(
                         )
                         Column(Modifier.weight(1f).padding(start = 8.dp)) {
                             awayTop.forEachIndexed { idx, p ->
-                                StatTopPersonLine(idx + 1, p.name, m.text(p), awayColor, idx == 0)
+                                StatTopPersonLine(p.number, p.name, m.text(p), awayColor, idx == 0)
                             }
                         }
                     }
@@ -1540,14 +1540,14 @@ private fun StatTop2CompareCard(
     }
 }
 
-/** Top 榜单行：序号 + 姓名居左，数值右对齐；Top1 用队色，其余灰阶弱化 */
+/** Top 榜单行：球衣号 + 姓名居左，数值右对齐；Top1 用队色，其余灰阶弱化 */
 @Composable
-private fun StatTopPersonLine(rank: Int, name: String, value: String, accent: Color, isFirst: Boolean) {
+private fun StatTopPersonLine(number: String, name: String, value: String, accent: Color, isFirst: Boolean) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("$rank", fontSize = 9.sp, fontWeight = FontWeight.Bold,
-            color = if (isFirst) accent else muted, modifier = Modifier.width(11.dp))
-        Spacer(Modifier.width(4.dp))
+        Text(number.ifBlank { "—" }, style = TnumStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            color = if (isFirst) accent else muted), modifier = Modifier.width(24.dp))
+        Spacer(Modifier.width(2.dp))
         Text(name, fontSize = 11.5.sp,
             fontWeight = if (isFirst) FontWeight.SemiBold else FontWeight.Normal,
             color = if (isFirst) MaterialTheme.colorScheme.onSurface else muted,
