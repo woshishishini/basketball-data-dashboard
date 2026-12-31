@@ -276,6 +276,7 @@ data class PreviewInsight(
     val awayAbsent: List<PreviewAbsent> = emptyList(),
     val milestones: List<PreviewMilestone> = emptyList(),
     val focus: PlayerFocus? = null,               // 官网 /api/player/focus 焦点球员
+    val roster: List<RosterPlayer> = emptyList(), // 本场两队大名单，供球员资料卡显示完整资料
     val articleTitle: String = "",
 )
 

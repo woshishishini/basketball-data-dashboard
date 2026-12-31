@@ -43,6 +43,7 @@ import com.example.cbalive.data.PreviewLastGame
 import com.example.cbalive.data.PreviewLastPlayer
 import com.example.cbalive.data.PreviewMilestone
 import com.example.cbalive.data.PreviewStar
+import com.example.cbalive.data.RosterPlayer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -132,6 +133,12 @@ fun PreviewInsightScreen(vm: MainViewModel) {
     }
 }
 
+/** 从本场大名单取完整球员资料（含身高/体重/位置/生日）；未匹配时用前瞻行已有信息兜底 */
+private fun playerOf(d: PreviewInsight, name: String, number: String, picUrl: String, playerId: Long): RosterPlayer =
+    d.roster.firstOrNull { it.playerId != 0L && it.playerId == playerId }
+        ?: d.roster.firstOrNull { it.name == name }
+        ?: RosterPlayer(playerId = playerId, name = name, number = number, picUrl = picUrl)
+
 @Composable
 private fun PreviewContent(d: PreviewInsight, vm: MainViewModel) {
     val (homeC, awayC) = remember(d.homeTeam, d.awayTeam) { pvColors(d.homeTeam, d.awayTeam) }
@@ -155,13 +162,13 @@ private fun PreviewContent(d: PreviewInsight, vm: MainViewModel) {
                         if (!first) PvDivider()
                         first = false
                         FocusPlayerRow(p, d.homeTeam, d.homeLogo, homeC) {
-                            vm.openPreviewPlayer(p.name, p.number, p.logo, p.playerId, d.homeTeam)
+                            vm.openPreviewPlayer(playerOf(d, p.name, p.number, p.logo, p.playerId), d.homeTeam)
                         }
                     }
                     f.away?.let { p ->
                         if (!first) PvDivider()
                         FocusPlayerRow(p, d.awayTeam, d.awayLogo, awayC) {
-                            vm.openPreviewPlayer(p.name, p.number, p.logo, p.playerId, d.awayTeam)
+                            vm.openPreviewPlayer(playerOf(d, p.name, p.number, p.logo, p.playerId), d.awayTeam)
                         }
                     }
                 }
@@ -261,12 +268,16 @@ private fun PreviewContent(d: PreviewInsight, vm: MainViewModel) {
                 d.homeLastGame?.let { g ->
                     if (!first) PvDivider()
                     first = false
-                    LastGameBlock(g, homeC) { vm.openPreviewPlayer(it.name, it.number, it.picUrl, it.playerId, g.team) }
+                    LastGameBlock(g, homeC) {
+                        vm.openPreviewPlayer(playerOf(d, it.name, it.number, it.picUrl, it.playerId), g.team)
+                    }
                 }
                 d.awayLastGame?.let { g ->
                     if (!first) PvDivider()
                     first = false
-                    LastGameBlock(g, awayC) { vm.openPreviewPlayer(it.name, it.number, it.picUrl, it.playerId, g.team) }
+                    LastGameBlock(g, awayC) {
+                        vm.openPreviewPlayer(playerOf(d, it.name, it.number, it.picUrl, it.playerId), g.team)
+                    }
                 }
             }
         }

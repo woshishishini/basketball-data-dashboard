@@ -389,22 +389,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 从赛前前瞻（焦点球员 / 上一场重点球员）进入大头像资料卡：用官网大名单补齐的头像与 playerId 直接上屏 */
-    fun openPreviewPlayer(name: String, number: String, picUrl: String, playerId: Long, teamName: String) {
+    /** 从赛前前瞻（焦点球员 / 上一场重点球员）进入大头像资料卡，直接用本场大名单的完整资料 */
+    fun openPreviewPlayer(player: RosterPlayer, teamName: String) {
         playerFromScreen = SCREEN_PREVIEW
         _playerCardTitle.value = teamName
-        val fallback = RosterPlayer(
-            playerId = playerId,
-            name = name,
-            number = number,
-            picUrl = picUrl,
-        )
         _rosterScrollRestore.value = 0 to 0
-        _roster.value = listOf(fallback)
+        _roster.value = listOf(player)
         _selectedPlayerIndex.value = 0
         _playerSeasonStats.value = emptyList()
         _screen.value = SCREEN_PLAYER
-        if (playerId != 0L) loadSeasonStats(playerId)
+        if (player.playerId != 0L) loadSeasonStats(player.playerId)
     }
 
     /** 拉球员生涯赛季数据；切人时取消上一次请求 */

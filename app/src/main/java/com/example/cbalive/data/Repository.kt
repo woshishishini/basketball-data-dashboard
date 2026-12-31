@@ -931,6 +931,7 @@ class Repository {
             homeStreak = streakText(game.home),
             awayStreak = streakText(game.away),
             focus = focusWithIds,
+            roster = rosterPlayers,
         )
     }
 
