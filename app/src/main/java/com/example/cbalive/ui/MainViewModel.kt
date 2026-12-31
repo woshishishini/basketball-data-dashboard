@@ -132,6 +132,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Log.d("CBA_SETTINGS", "实时轮询间隔 -> ${clamped}ms")
     }
 
+    /** 单项 Top 榜：得分默认显示前 3，其他单项默认显示前 1，设置可调并持久化 */
+    private val _topScore = MutableStateFlow(prefs.getInt("top_score", 3).coerceIn(1, 5))
+    val topScore: StateFlow<Int> = _topScore.asStateFlow()
+
+    fun setTopScore(n: Int) {
+        val clamped = n.coerceIn(1, 5)
+        if (_topScore.value == clamped) return
+        _topScore.value = clamped
+        prefs.edit().putInt("top_score", clamped).apply()
+        Log.d("CBA_SETTINGS", "得分 Top -> $clamped")
+    }
+
+    private val _topOther = MutableStateFlow(prefs.getInt("top_other", 1).coerceIn(1, 3))
+    val topOther: StateFlow<Int> = _topOther.asStateFlow()
+
+    fun setTopOther(n: Int) {
+        val clamped = n.coerceIn(1, 3)
+        if (_topOther.value == clamped) return
+        _topOther.value = clamped
+        prefs.edit().putInt("top_other", clamped).apply()
+        Log.d("CBA_SETTINGS", "其他 Top -> $clamped")
+    }
+
     private fun useBeitai() = _dataSource.value == SOURCE_BEITAI
 
     /** 按当前数据源取某日赛程；主源异常时静默回退到另一源，避免整页空白 */

@@ -119,6 +119,8 @@ fun CbaApp(vm: MainViewModel) {
     val keepScreenOn by vm.keepScreenOn.collectAsState()
     val pollMs by vm.pollMs.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
+    val topScore by vm.topScore.collectAsState()
+    val topOther by vm.topOther.collectAsState()
     val previewInsight by vm.previewInsight.collectAsState()
     val teamLogos by vm.teamLogos.collectAsState()
     val lineupGame by vm.lineupGame.collectAsState()
@@ -378,10 +380,14 @@ fun CbaApp(vm: MainViewModel) {
                 keepScreenOn = keepScreenOn,
                 pollMs = pollMs,
                 themeMode = themeMode,
+                topScore = topScore,
+                topOther = topOther,
                 onSelect = { vm.setDataSource(it) },
                 onKeepScreenOn = { vm.setKeepScreenOn(it) },
                 onPollMs = { vm.setPollMs(it) },
                 onThemeMode = { vm.setThemeMode(it) },
+                onTopScore = { vm.setTopScore(it) },
+                onTopOther = { vm.setTopOther(it) },
                 onDismiss = { showSettings = false },
             )
         }
@@ -394,10 +400,14 @@ private fun SettingsDialog(
     keepScreenOn: Boolean,
     pollMs: Long,
     themeMode: String,
+    topScore: Int,
+    topOther: Int,
     onSelect: (String) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     onPollMs: (Long) -> Unit,
     onThemeMode: (String) -> Unit,
+    onTopScore: (Int) -> Unit,
+    onTopOther: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val options = listOf(
@@ -456,6 +466,12 @@ private fun SettingsDialog(
                     }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text("单项 Top", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                TopSettingRow("得分 Top", topScore, 1..5, onTopScore)
+                Spacer(Modifier.height(8.dp))
+                TopSettingRow("其他 Top", topOther, 1..3, onTopOther)
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
                 Text("实时数据轮询间隔", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text("比赛详情页与当日有进行中比赛时的取数频率，默认 1 秒；1 秒请求量较大，网络不稳可调大。设置会保存。",
@@ -510,6 +526,37 @@ private fun SettingsDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
     )
+}
+
+/** 设置弹层中的 Top 条数选择行：标签 + 数字选项，无冗余说明 */
+@Composable
+private fun TopSettingRow(label: String, value: Int, range: IntRange, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(88.dp))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            range.forEach { n ->
+                val selected = value == n
+                Box(
+                    Modifier.weight(1f).height(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                        .border(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .clickable { onSelect(n) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "$n", fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 按队名解析队徽 URL：先精确匹配，再按简称互相包含匹配（如“浙江稠州金租”与“浙江稠州”） */
@@ -1105,6 +1152,8 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
     val sortAsc by vm.statSortAsc.collectAsState()
     val dataSource by vm.dataSource.collectAsState()
     val previews by vm.previews.collectAsState()
+    val topScore by vm.topScore.collectAsState()
+    val topOther by vm.topOther.collectAsState()
     // 排序结果必须在 Composable 作用域派生：以 sortKey/sortAsc 为 remember key，
     // 保证点击表头后状态一变就立即重算列表（放在 LazyColumn content lambda 里读 StateFlow.value 不会重组）
     // 统计范围：0 = 本场，>0 = 指定节次（单节数据来自贝泰 summary 分节数组）
@@ -1117,25 +1166,26 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
         if (activeQuarter == 0) emptyList()
         else s.quarterPlayerStats.filter { it.quarter == activeQuarter }.map { it.toPlayerStat() }
     }
-    val homePlayers = remember(sortKey, sortAsc, s.playerStats, activeQuarter, quarterPlayers) {
-        vm.sortedStats(if (activeQuarter == 0) s.playerStats.filter { it.side == 1 }
-                       else quarterPlayers.filter { it.side == 1 })
+    val homeRaw = remember(s.playerStats, activeQuarter, quarterPlayers) {
+        if (activeQuarter == 0) s.playerStats.filter { it.side == 1 }
+        else quarterPlayers.filter { it.side == 1 }
     }
-    val awayPlayers = remember(sortKey, sortAsc, s.playerStats, activeQuarter, quarterPlayers) {
-        vm.sortedStats(if (activeQuarter == 0) s.playerStats.filter { it.side == 2 }
-                       else quarterPlayers.filter { it.side == 2 })
+    val awayRaw = remember(s.playerStats, activeQuarter, quarterPlayers) {
+        if (activeQuarter == 0) s.playerStats.filter { it.side == 2 }
+        else quarterPlayers.filter { it.side == 2 }
     }
+    val homePlayers = remember(sortKey, sortAsc, homeRaw) { vm.sortedStats(homeRaw) }
+    val awayPlayers = remember(sortKey, sortAsc, awayRaw) { vm.sortedStats(awayRaw) }
     val teamCompareRows = remember(s.teamCompare, s.quarterTeamStats, activeQuarter) {
         if (activeQuarter == 0) s.teamCompare else quarterTeamCompare(s.quarterTeamStats, activeQuarter)
     }
-    val scopeSuffix = if (activeQuarter == 0) "全场严格按表头排序" else "${quarterShortLabel(activeQuarter)} 单节"
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "t_scope") {
-            SectionTitle("球员与球队统计范围", note = if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节")
+            SectionTitle("球员与球队统计范围")
         }
         item(key = "scope") {
             AppCard(Modifier.fillMaxWidth()) {
@@ -1157,37 +1207,29 @@ private fun StatsScreen(s: MatchState, vm: MainViewModel, resetTick: Int) {
                 }
             }
         }
-        item(key = "t_home") { SectionTitle("球员数据 · 主队 ${s.homeTeam}（$scopeSuffix）") }
+        if (homePlayers.isNotEmpty() || awayPlayers.isNotEmpty()) {
+            item(key = "top2_compare") {
+                StatTop2CompareCard(
+                    homeRaw, awayRaw, s.homeTeam, s.awayTeam,
+                    homeColorOf(s), awayColorOf(s), topScore, topOther, sortKey, vm,
+                )
+            }
+        }
+        item(key = "t_home") { SectionTitle("球员数据 · 主队 ${s.homeTeam}") }
         if (homePlayers.isEmpty()) {
             item(key = "home_empty") {
                 EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
             }
         } else {
-            item(key = "home_top2") {
-                StatTop2Card(homePlayers, homeColorOf(s), "主队 ${s.homeTeam}",
-                    if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节", sortKey, vm)
-            }
             item(key = "home_table") { PlayerStatTable(homePlayers, homeColorOf(s), sortKey, sortAsc, vm) }
         }
-        item(key = "t_away") { SectionTitle("球员数据 · 客队 ${s.awayTeam}（$scopeSuffix）") }
+        item(key = "t_away") { SectionTitle("球员数据 · 客队 ${s.awayTeam}") }
         if (awayPlayers.isEmpty()) {
             item(key = "away_empty") {
                 EmptyHint(if (activeQuarter == 0) "开赛后显示球员数据" else "${quarterShortLabel(activeQuarter)} 暂无球员单节数据")
             }
         } else {
-            item(key = "away_top2") {
-                StatTop2Card(awayPlayers, awayColorOf(s), "客队 ${s.awayTeam}",
-                    if (activeQuarter == 0) "本场累计" else "${quarterShortLabel(activeQuarter)} 单节", sortKey, vm)
-            }
             item(key = "away_table") { PlayerStatTable(awayPlayers, awayColorOf(s), sortKey, sortAsc, vm) }
-        }
-        item(key = "hint") {
-            Text(
-                if (activeQuarter == 0) "点表头排序 · 表格可左右滑动查看全部数据"
-                else "当前为${quarterShortLabel(activeQuarter)}单节数据 · 点表头排序",
-                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
         }
         item(key = "t_compare") {
             SectionTitle(if (activeQuarter == 0) "球队数据对比（左主 / 右客）" else "球队数据对比（${quarterShortLabel(activeQuarter)} · 左主 / 右客）")
@@ -1400,101 +1442,119 @@ private fun SubstitutionCard(subs: List<LogEntry>, s: MatchState, fromOnCourt: B
     }
 }
 
-/** 单项 Top2 统计口径：与球员数据表列一一对应，投篮/三分/罚球按命中数排 */
-private data class StatTop2Metric(
+/** 单项 Top 统计口径：与球员数据表列一一对应，投篮/三分/罚球按命中数排 */
+private data class StatTopMetric(
     val label: String,
     val sortKey: String,
     val num: (PlayerStat) -> Int,
     val text: (PlayerStat) -> String,
 )
 
-private val StatTop2Metrics = listOf(
-    StatTop2Metric("得分", "points", { it.points }, { it.points.toString() }),
-    StatTop2Metric("篮板", "rebounds", { it.rebounds }, { it.rebounds.toString() }),
-    StatTop2Metric("助攻", "assists", { it.assists }, { it.assists.toString() }),
-    StatTop2Metric("抢断", "steals", { it.steals }, { it.steals.toString() }),
-    StatTop2Metric("盖帽", "blocks", { it.blocks }, { it.blocks.toString() }),
-    StatTop2Metric("失误", "turnovers", { it.turnovers }, { it.turnovers.toString() }),
-    StatTop2Metric("投篮", "fg", { it.fgMade }, { if (it.fgAttempt > 0) "${it.fgMade}/${it.fgAttempt}" else "—" }),
-    StatTop2Metric("三分", "tp", { it.tpMade }, { if (it.tpAttempt > 0) "${it.tpMade}/${it.tpAttempt}" else "—" }),
-    StatTop2Metric("罚球", "ft", { it.ftMade }, { if (it.ftAttempt > 0) "${it.ftMade}/${it.ftAttempt}" else "—" }),
-    StatTop2Metric("正负", "plusMinus", { it.plusMinus },
+private val StatTopMetrics = listOf(
+    StatTopMetric("得分", "points", { it.points }, { it.points.toString() }),
+    StatTopMetric("篮板", "rebounds", { it.rebounds }, { it.rebounds.toString() }),
+    StatTopMetric("助攻", "assists", { it.assists }, { it.assists.toString() }),
+    StatTopMetric("抢断", "steals", { it.steals }, { it.steals.toString() }),
+    StatTopMetric("盖帽", "blocks", { it.blocks }, { it.blocks.toString() }),
+    StatTopMetric("失误", "turnovers", { it.turnovers }, { it.turnovers.toString() }),
+    StatTopMetric("投篮", "fg", { it.fgMade }, { if (it.fgAttempt > 0) "${it.fgMade}/${it.fgAttempt}" else "—" }),
+    StatTopMetric("三分", "tp", { it.tpMade }, { if (it.tpAttempt > 0) "${it.tpMade}/${it.tpAttempt}" else "—" }),
+    StatTopMetric("罚球", "ft", { it.ftMade }, { if (it.ftAttempt > 0) "${it.ftMade}/${it.ftAttempt}" else "—" }),
+    StatTopMetric("正负", "plusMinus", { it.plusMinus },
         { if (it.plusMinus > 0) "+${it.plusMinus}" else it.plusMinus.toString() }),
 )
 
-/** 大表格上端的单项 Top2 卡片：按当前统计范围（本场/单节）提取每项前两名，点卡片按该项降序排表 */
+/**
+ * 单项 Top 主客分列卡（无小卡片）：左列主队、右列客队，姓名统一居左、数值右对齐；
+ * 得分默认 Top3、其他单项默认 Top1，条数可在设置中调整；点任一行按该项降序排表。
+ */
 @Composable
-private fun StatTop2Card(
-    players: List<PlayerStat>, accent: Color, title: String, scope: String,
-    sortKey: String, vm: MainViewModel,
+private fun StatTop2CompareCard(
+    homePlayers: List<PlayerStat>, awayPlayers: List<PlayerStat>,
+    homeTeam: String, awayTeam: String, homeColor: Color, awayColor: Color,
+    topScore: Int, topOther: Int, sortKey: String, vm: MainViewModel,
 ) {
-    val cfg = LocalConfiguration.current
-    val cols = if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 720) 5 else 2
-    val items = remember(players) {
-        StatTop2Metrics.mapNotNull { m ->
-            val top2 = players.sortedWith(compareByDescending<PlayerStat>(m.num).thenBy { it.name }).take(2)
-            if (top2.isEmpty() || top2.all { m.num(it) == 0 }) null else m to top2
-        }
-    }
+    val lineColor = MaterialTheme.colorScheme.outlineVariant
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     AppCard(Modifier.fillMaxWidth()) {
         Column {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(accent))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("$title · 单项 Top2", fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(scope, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().height(3.dp)) {
+                Box(Modifier.weight(1f).height(3.dp).background(homeColor))
+                Box(Modifier.weight(1f).height(3.dp).background(awayColor))
             }
-            if (items.isEmpty()) {
-                EmptyHint("暂无单项数据")
-            } else {
-                items.chunked(cols).forEach { row ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { (m, top2) ->
-                            StatTop2MetricCell(m, top2, accent, active = sortKey == m.sortKey,
-                                modifier = Modifier.weight(1f)) { vm.sortByStatDesc(m.sortKey) }
-                        }
-                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                    Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(homeColor))
+                    Spacer(Modifier.width(6.dp))
+                    Text("主队 $homeTeam", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = homeColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.height(2.dp))
+                Text("单项", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = muted,
+                    textAlign = TextAlign.Center, modifier = Modifier.width(56.dp))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(awayColor))
+                    Spacer(Modifier.width(6.dp))
+                    Text("客队 $awayTeam", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = awayColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            HorizontalDivider(color = lineColor)
+            StatTopMetrics.forEach { m ->
+                val n = if (m.sortKey == "points") topScore else topOther
+                val homeTop = homePlayers.sortedWith(compareByDescending<PlayerStat>(m.num).thenBy { it.name }).take(n)
+                val awayTop = awayPlayers.sortedWith(compareByDescending<PlayerStat>(m.num).thenBy { it.name }).take(n)
+                if ((homeTop + awayTop).any { m.num(it) != 0 }) {
+                    val active = sortKey == m.sortKey
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { vm.sortByStatDesc(m.sortKey) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            homeTop.forEachIndexed { idx, p ->
+                                StatTopPersonLine(idx + 1, p.name, m.text(p), homeColor, idx == 0)
+                            }
+                        }
+                        Text(
+                            m.label,
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(56.dp).border(1.dp, lineColor).padding(vertical = 4.dp),
+                        )
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            awayTop.forEachIndexed { idx, p ->
+                                StatTopPersonLine(idx + 1, p.name, m.text(p), awayColor, idx == 0)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = lineColor)
+                }
             }
         }
     }
 }
 
+/** Top 榜单行：序号 + 姓名居左，数值右对齐；Top1 用队色，其余灰阶弱化 */
 @Composable
-private fun StatTop2MetricCell(
-    m: StatTop2Metric, top2: List<PlayerStat>, accent: Color, active: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit,
-) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, if (active) accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    ) {
-        Text(m.label, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(3.dp))
-        top2.forEachIndexed { idx, p ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${idx + 1}", fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                    color = if (idx == 0) accent else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.width(11.dp))
-                Text(p.name, fontSize = 11.sp, fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(3.dp))
-                Text(m.text(p), style = TnumStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                    color = if (idx == 0) accent else MaterialTheme.colorScheme.onSurfaceVariant))
-            }
-        }
+private fun StatTopPersonLine(rank: Int, name: String, value: String, accent: Color, isFirst: Boolean) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$rank", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+            color = if (isFirst) accent else muted, modifier = Modifier.width(11.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(name, fontSize = 11.5.sp,
+            fontWeight = if (isFirst) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isFirst) MaterialTheme.colorScheme.onSurface else muted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(4.dp))
+        Text(value, style = TnumStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+            color = if (isFirst) accent else muted))
     }
 }
 
