@@ -219,3 +219,39 @@ fun EmptyHint(text: String) {
 
 /** 列表/页面通用行间距 */
 val ListGap = Arrangement.spacedBy(10.dp)
+
+// ---------------- 位置简写中文对照 ----------------
+
+/** CBA 官网球员位置简写 → 中文 */
+private val PositionCnMap = mapOf(
+    "PG" to "控球后卫",
+    "SG" to "得分后卫",
+    "SF" to "小前锋",
+    "PF" to "大前锋",
+    "C" to "中锋",
+    "G" to "后卫",
+    "F" to "前锋",
+    "PG/SG" to "控球后卫/得分后卫",
+    "SG/SF" to "得分后卫/小前锋",
+    "SF/PF" to "小前锋/大前锋",
+    "PF/C" to "大前锋/中锋",
+    "F/C" to "前锋/中锋",
+    "G/F" to "后卫/前锋",
+)
+
+/**
+ * 球员详情位置展示：保留官网简写并附中文，例如 "SF" → "SF 小前锋"。
+ * 已是中文、空值或未收录的写法原样返回，避免重复拼接或误译。
+ */
+fun positionLabel(raw: String): String {
+    val s = raw.trim()
+    if (s.isEmpty()) return s
+    PositionCnMap[s.uppercase()]?.let { return "$s $it" }
+    // 兼容 "PG/SG"、"SF-PF"、"G、F" 等复合位置写法
+    if (s.any { it == '/' || it == '-' || it == '、' }) {
+        val parts = s.split('/', '-', '、').map { it.trim() }
+        val cn = parts.map { PositionCnMap[it.uppercase()] ?: it }
+        if (cn != parts) return "$s ${cn.joinToString("/")}"
+    }
+    return s
+}

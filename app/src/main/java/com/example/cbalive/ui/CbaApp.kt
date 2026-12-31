@@ -2320,9 +2320,9 @@ private fun PlayerCardScreen(vm: MainViewModel) {
                     )
                 }
 
-                // 位置 · 国籍 · 年龄
+                // 位置 · 国籍 · 年龄（位置附中文，如 SF 小前锋）
                 val sub = listOfNotNull(
-                    player.position.takeIf { it.isNotBlank() },
+                    positionLabel(player.position).takeIf { it.isNotBlank() },
                     player.nationality.takeIf { it.isNotBlank() },
                     if (player.age > 0) "${player.age} 岁" else null,
                 ).joinToString(" · ")
